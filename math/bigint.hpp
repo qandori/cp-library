@@ -28,8 +28,8 @@ class [[gnu::warn_unused]] BigInt {
 	static constexpr Word base = bigint_detail::base;
 	static constexpr std::uint64_t double_base = std::uint64_t(base) * base;
 	static constexpr Wide compact_limit = Wide(double_base) * double_base;
-	Magnitude digits_;
 	Wide compact_ = 0;
+	Magnitude digits_;
 	int sign_ = 0;
 	static constexpr auto pairs = [] {
 		std::array<std::array<char, 2>, 100> result{};
@@ -196,7 +196,7 @@ public:
 	BigInt() = default;
 	BigInt(const BigInt &) = default;
 	BigInt &operator=(const BigInt &) = default;
-	BigInt(BigInt &&other) noexcept : digits_(std::move(other.digits_)), compact_(std::exchange(other.compact_, 0)), sign_(std::exchange(other.sign_, 0)) { other.digits_.clear(); }
+	BigInt(BigInt &&other) noexcept : compact_(std::exchange(other.compact_, 0)), digits_(std::move(other.digits_)), sign_(std::exchange(other.sign_, 0)) { other.digits_.clear(); }
 	BigInt &operator=(BigInt &&other) noexcept {
 		if (this != &other) {
 			digits_ = std::move(other.digits_);

@@ -163,6 +163,30 @@ void check_carry_blocks() {
 
 int main() {
 	check_carry_blocks();
+#if defined(__x86_64__) || defined(__i386__)
+	if (__builtin_cpu_supports("avx512dq")) {
+		using namespace bigint_detail;
+		for (Word digit : {Word(0), Word(1), base / 2, base - 1}) {
+			Magnitude a(32), b(32);
+			Word expected_carry = 0;
+			for (std::size_t i = 0; i < a.size(); ++i) {
+				b[i] = base - 13 - Word(7131 * i);
+				a[i] = Word((std::uint64_t(digit) * b[i] + base - 1 + (i % 3)) % base);
+			}
+			auto expected = a;
+			for (std::size_t i = 0; i < a.size(); ++i) {
+				const auto product = std::uint64_t(digit) * b[i] + expected_carry;
+				const auto low = Word(product % base);
+				const bool borrow = expected[i] < low;
+				expected[i] = expected[i] + (borrow ? base : 0) - low;
+				expected_carry = Word(product / base) + borrow;
+			}
+			std::size_t offset = 0;
+			assert(subtract_product_512(a.data(), b.data(), offset, a.size(), digit) == expected_carry);
+			assert(offset == a.size() && a == expected);
+		}
+	}
+#endif
 	equal(BigInt(), 0);
 	for (std::string_view text : {"0", "-0", "+0", "00000", "-00000", "+00001", "000123456789012345678901234567890", "-999999999999999999999999999999"})
 		equal(BigInt(text), parse_decimal(text));
@@ -192,6 +216,21 @@ int main() {
 	equal(BigInt(signed_max), parse_decimal("170141183460469231731687303715884105727"));
 	equal(BigInt(signed_min), parse_decimal("-170141183460469231731687303715884105728"));
 	for (int a = -16; a <= 16; ++a) for (int b = -16; b <= 16; ++b) check(Oracle(a), Oracle(b), true);
+	{
+		const auto boundary = parse_decimal("1" + std::string(36, '0'));
+		for (int sign : {-1, 1}) {
+			check(sign * (boundary - 1), sign * 999999937, true);
+			check(sign * boundary, -sign * (boundary - 1), true);
+			check(sign * (boundary + 1), sign * 999999937, true);
+			BigInt x(Oracle(sign * (boundary - 1)).str());
+			if (sign > 0) ++x;
+			else --x;
+			equal(x, sign * boundary);
+			if (sign > 0) --x;
+			else ++x;
+			equal(x, sign * (boundary - 1));
+		}
+	}
 	for (int sign : {-1, 1}) for (int limbs : {1, 2, 3, 7, 31, 64, 127, 128, 129}) {
 		Oracle power = parse_decimal("1" + std::string(9 * limbs, '0'));
 		for (int delta : {-1, 0, 1}) check(sign * (power + delta), Oracle(sign * 999999999), true);
@@ -278,6 +317,10 @@ int main() {
 		Oracle b = parse_decimal(digits(random, 9 * limbs - 1));
 		check(a, b, true);
 		check(a * b + 7, -b);
+	}
+	for (int limbs : {17, 18, 128}) {
+		const auto nines = parse_decimal(std::string(9 * limbs, '9'));
+		check(nines, nines, true);
 	}
 	for (std::string leading : {"1", "499999999", "500000000", "999999999"}) {
 		Oracle divisor = parse_decimal(leading + std::string(9 * 129, '0') + "1");

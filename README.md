@@ -311,6 +311,7 @@
 
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
+| `math/magic_square.hpp` | 魔方陣の構築 | [使い方](docs/magic_square.md) |
 | `math/binomial_prefix_sum.hpp` | 二項係数の先頭区間和 | [使い方](docs/binomial_prefix_sum.md) |
 | `math/binomial_prefix_sum_light.hpp` | 軽量版の二項係数の先頭区間和 | [使い方](docs/binomial_prefix_sum_light.md) |
 | `math/binomial_prefix_sum_incremental.hpp` | 二項係数の先頭区間和（差分更新） | [使い方](docs/binomial_prefix_sum_incremental.md) |

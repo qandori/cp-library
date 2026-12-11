@@ -383,6 +383,7 @@
 | `sequence/lis_lds_permutation.hpp` | LIS・LDS の長さを指定する順列の構築 | [使い方](docs/lis_lds_permutation.md) |
 | `sequence/permutation_rank.hpp` | 順列の辞書順順位・復元 | [使い方](docs/permutation_rank.md) |
 | `sequence/complete_mapping.hpp` | Complete Mapping の構築 | [使い方](docs/complete_mapping.md) |
+| `sequence/de_bruijn_sequence.hpp` | De Bruijn Sequence の構築 | [使い方](docs/de_bruijn_sequence.md) |
 | `sequence/gray_code.hpp` | Gray Code の変換・逆変換・生成 | [使い方](docs/gray_code.md) |
 | `sequence/inversion_count.hpp` | 転倒数・最小隣接交換回数 | [使い方](docs/inversion_count.md) |
 | `sequence/run_length_encoding.hpp` | 連長圧縮（RLE） | [使い方](docs/run_length_encoding.md) |

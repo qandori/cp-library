@@ -54,11 +54,9 @@ class Available {
 	}
 };
 
-inline void restore(std::vector<int> &result) {
-	int n = int(result.size()), prefix = 0;
-	while (prefix < n && !result[prefix]) result[prefix] = prefix, ++prefix;
-	std::uint64_t available = (std::uint64_t(1) << (n - prefix)) - 1;
-	for (int &digit : std::span(result).subspan(prefix)) {
+inline void restore(std::span<int> suffix, int prefix) {
+	std::uint64_t available = ~std::uint64_t(0);
+	for (int &digit : suffix) {
 #if defined(__BMI2__) && defined(__x86_64__)
 		digit = std::countr_zero(_pdep_u64(std::uint64_t(1) << digit, available));
 #else
@@ -131,19 +129,24 @@ std::optional<std::vector<int>> permutation_unrank(int n, Rank rank) {
 		(std::numeric_limits<Rank>::digits < std::numeric_limits<int>::digits), int, Rank>;
 	Work remaining = static_cast<Work>(std::move(rank));
 	std::vector<int> result(n);
+	int prefix = n;
 	for (std::int64_t base = 2; base <= n && remaining != 0; ++base) {
-		result[n - base] = int(remaining % base);
+		prefix = n - int(base);
+		result[prefix] = int(remaining % base);
 		remaining /= base;
 	}
 	if (remaining != 0) return std::nullopt;
-	if constexpr (std::is_integral_v<Rank> && sizeof(Rank) <= 8) {
-		permutation_order_detail::restore(result);
+	std::iota(result.begin(), result.begin() + prefix, 0);
+	auto suffix = std::span(result).subspan(prefix);
+	if (suffix.size() <= 64) {
+		permutation_order_detail::restore(suffix, prefix);
 		return result;
 	}
-	permutation_order_detail::Available available(n);
-	for (int &digit : result) {
+	permutation_order_detail::Available available(n - prefix);
+	for (int &digit : suffix) {
 		digit = available.select(digit);
 		available.erase(digit);
+		digit += prefix;
 	}
 	return result;
 }

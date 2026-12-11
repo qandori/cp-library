@@ -144,6 +144,14 @@ int main() {
 		assert(permutation_rank<Big>(p) == factorial - 1);
 		assert(permutation_unrank(n, Big(factorial - 1)) == p);
 	}
+	for (int tail : {63, 64, 65}) {
+		std::vector<int> expected(200);
+		std::iota(expected.begin(), expected.end(), 0);
+		std::reverse(expected.end() - tail, expected.end());
+		Big factorial = 1;
+		for (int i = 2; i <= tail; ++i) factorial *= i;
+		assert(permutation_unrank(200, Big(factorial - 1)) == expected);
+	}
 	for (int n : {0, 1, 2, 19, 20, 21, 22, 63, 64, 65, 1000}) {
 		for (std::uint64_t rank : std::array<std::uint64_t, 5>{0, 1, 3628800, 2432902008176640000ULL, UINT64_MAX})
 			assert(permutation_unrank(n, rank) == permutation_unrank(n, Big(rank)));

@@ -18,12 +18,12 @@ assert(restored && *restored == p);
 assert(!permutation_unrank(4, 24));
 ```
 
-順列の長さを $$n$$ とします。
+順列の長さを $$n$$ とします。復元に成功する場合、順位 $$r$$ が $$r < k!$$ を満たす最小の非負整数を $$k$$ とします。
 
 | 操作 | 引数・返り値 | 時間計算量 |
 | --- | --- | --- |
 | `permutation_rank<Rank = std::uint64_t>(p)` | 順列 `p` の辞書順順位を `Rank` で返す | $$O(n\log n)$$。$$n\le64$$ なら $$O(n)$$ |
-| `permutation_unrank(n, rank)` | 長さ `n` の順位 `rank` の順列を `std::optional<std::vector<int>>` で返す。整数型 `Rank` は引数から推論 | `Rank` が 64 bit 以下の標準整数型なら $$O(n)$$、それ以外は $$O(n\log n)$$ |
+| `permutation_unrank(n, rank)` | 長さ `n` の順位 `rank` の順列を `std::optional<std::vector<int>>` で返す。整数型 `Rank` は引数から推論 | $$O(n+k\log k)$$。$$k\le64$$ なら $$O(n)$$ |
 | `permutation_rank<Rank = std::uint64_t>(p,alphabet)` | 指定したラベルの順序による `p` の辞書順順位を `Rank` で返す | $$O(n\log n)$$ |
 | `permutation_unrank(alphabet,rank)` | 指定したラベルを使う順列を `std::optional<std::vector<T>>` で返す。`T` はラベルの型 | $$O(n\log n)$$ |
 
@@ -65,4 +65,4 @@ assert(!permutation_unrank(alphabet, 6));
 
 各ラベルは `<` で比較できるものとします。`x<y` と `y<x` が両方 `false` になることと、同じラベルであることが一致するようにしてください。復元ではラベルをコピーできる必要もあります。`alphabet` の長さは `INT_MAX` 以下、各ラベルは異なるものにしてください。`p` には `alphabet` の各ラベルをちょうど 1 回ずつ含めます。ラベルの重複・不在・長さの不一致は `std::invalid_argument`、長さの上限超過は `std::length_error` です。`permutation_unrank` でも `alphabet` の重複を検査します。空の `alphabet` は順位 0 の空順列 1 通りです。順位型・範囲外の順位・オーバーフローの扱いは整数の順列と同じで、`permutation_rank<Mint>(p,alphabet)` による順位の剰余にも対応します。
 
-`alphabet` を省略した整数順列の時間は $$O(n\log n)$$、追加空間は $$O(n)$$ です。順位取得は $$n\le64$$ なら $$O(n)$$ 時間・$$O(1)$$ 追加空間です。復元は `Rank` が 64 bit 以下の標準整数型なら $$O(n)$$ 時間、返り値を除く追加空間は $$O(1)$$ です。`alphabet` を指定する 2 操作は時間 $$O(n\log n)$$・追加空間 $$O(n)$$ で、ラベルの検査も含みます。比較・コピー・整数・modint の演算を $$O(1)$$ とした計算量で、長い文字列や多倍長整数などでは各演算のコストが加わります。空順列は $$O(1)$$ 時間・空間です。
+`alphabet` を省略した整数順列の時間は $$O(n\log n)$$、追加空間は $$O(n)$$ です。順位取得は $$n\le64$$ なら $$O(n)$$ 時間・$$O(1)$$ 追加空間です。復元に使う補助配列は末尾の $$k$$ 要素分で、返り値を除く追加空間は $$O(k)$$ です。$$k\le64$$ なら補助配列は不要で、追加空間は $$O(1)$$ です。64 bit・128 bit 整数型の順位は常にこの範囲に収まります。範囲外の順位の判定は最大 $$O(n)$$ 回の整数演算で行います。`alphabet` を指定する 2 操作は時間 $$O(n\log n)$$・追加空間 $$O(n)$$ で、ラベルの検査も含みます。比較・コピー・整数・modint の演算を $$O(1)$$ とした計算量で、長い文字列や多倍長整数などでは各演算のコストが加わります。空順列は $$O(1)$$ 時間・空間です。

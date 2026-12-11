@@ -180,11 +180,26 @@ int main() {
 		} catch (const std::overflow_error &) { caught = true; }
 		assert(caught);
 	}
+	{
+		Big maximum = UINT64_MAX;
+		assert(permutation_rank(*permutation_unrank(100, maximum)) == UINT64_MAX);
+		bool overflow = false;
+		try { (void)permutation_rank(*permutation_unrank(100, Big(maximum + 1))); }
+		catch (const std::overflow_error &) { overflow = true; }
+		assert(overflow);
+	}
 	std::vector<std::vector<int>> invalids{ {0, 0}, {-1}, {1}, {0, 2} };
 	for (int n : {22, 65}) {
 		std::vector<int> p(n);
 		std::iota(p.rbegin(), p.rend(), 0);
 		p.back() = p.front();
+		invalids.push_back(p);
+	}
+	for (int bad : {0, INT32_MIN, 100}) {
+		std::vector<int> p(100);
+		std::iota(p.begin(), p.end(), 0);
+		std::reverse(p.begin() + 60, p.end());
+		p.back() = bad;
 		invalids.push_back(p);
 	}
 	for (const auto &p : invalids) {

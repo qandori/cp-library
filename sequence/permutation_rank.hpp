@@ -83,6 +83,15 @@ Rank permutation_rank(std::span<const int> permutation) {
 				if (digit > int(maximum) || (result != 0 && base > int(maximum))) throw std::overflow_error("permutation_rank");
 				if (base > int(maximum)) { result = Rank(digit); return; }
 			}
+#if defined(__SIZEOF_INT128__) && (defined(__GNUC__) || defined(__clang__))
+			if constexpr ((std::is_integral_v<Rank> && !std::is_same_v<Rank, bool>) ||
+				std::is_same_v<Rank, __int128_t> || std::is_same_v<Rank, __uint128_t>) {
+				Rank product;
+				if (__builtin_mul_overflow(result, base, &product) || __builtin_add_overflow(product, digit, &result))
+					throw std::overflow_error("permutation_rank");
+				return;
+			}
+#endif
 			if (result != 0 && result > (maximum - digit) / base) throw std::overflow_error("permutation_rank");
 		}
 		result *= base;
@@ -101,14 +110,17 @@ Rank permutation_rank(std::span<const int> permutation) {
 			remaining ^= std::uint64_t(1) << x;
 		}
 	} else {
-		permutation_order_detail::Available remaining(n);
-		std::vector<bool> seen(n);
-		for (int x : permutation) {
-			if (x < 0 || x >= n || seen[x]) throw std::invalid_argument("permutation_rank");
-			seen[x] = true;
+		int first = 0;
+		while (first < n && permutation[first] == first) ++first;
+		if (first == n) return result;
+		permutation_order_detail::Available remaining(n - first);
+		std::vector<bool> seen(n - first);
+		for (int x : permutation.subspan(first)) {
+			if (x < first || x >= n || seen[x - first]) throw std::invalid_argument("permutation_rank");
+			seen[x - first] = true;
 		}
-		for (int i = 0; i < n; ++i) {
-			int x = permutation[i];
+		for (int i = first; i < n; ++i) {
+			int x = permutation[i] - first;
 			append(remaining.prefix(x), n - i);
 			remaining.erase(x);
 		}

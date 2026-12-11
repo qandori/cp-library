@@ -200,6 +200,15 @@ void full_width() {
 	assert(full.orthogonal_complement().empty());
 	assert(!full.insert(maximum) && !witness.insert(maximum));
 	assert(full.combine(maximum) == maximum && full.coordinates(maximum) == maximum);
+	for (int first = 0; first < B; ++first) {
+		U coefficients = 0, expected = 0;
+		for (int last = first; last < B; ++last) {
+			coefficients |= U(U(1) << last);
+			expected ^= input[last];
+			assert(full.combine(coefficients) == expected);
+			if (first > 1) assert(full.combine(U(coefficients | 1)) == U(expected ^ input[0]));
+		}
+	}
 	auto represented = witness.represent(maximum);
 	U restored = 0; for (auto i : *represented) restored ^= input[i];
 	assert(restored == maximum);

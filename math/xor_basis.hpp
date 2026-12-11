@@ -112,12 +112,21 @@ class XorBasis {
 		return result;
 	}
 	UInt combine(UInt coefficients) const {
+		assert(std::bit_width(coefficients) <= rank());
 		UInt result = 0;
-		for (int i = 0; i < rank(); ++i) {
-			if (coefficients & 1) result ^= core.row[i];
-			coefficients >>= 1;
+		std::uint64_t remaining = coefficients;
+		while (remaining) {
+			int first = std::countr_zero(remaining);
+			auto shifted = remaining >> first;
+			if ((shifted & 0b1111) == 0b1111) {
+				int end = first + std::countr_one(shifted);
+				for (int i = first; i < end; ++i) result ^= core.row[i];
+				remaining &= remaining + (std::uint64_t(1) << first);
+			} else {
+				result ^= core.row[first];
+				remaining &= remaining - 1;
+			}
 		}
-		assert(!coefficients);
 		return result;
 	}
 	std::optional<UInt> kth(count_type k, UInt x = 0) const {

@@ -46,7 +46,7 @@ auto indices = witness.represent(6);
 | `vectors_view()` | 同じ基底を `span<const UInt>` で返す。空の基底なら空の view | $$O(1)$$ |
 | `canonical()` | 同じ空間なら挿入順によらず同じ基底になるようにした `XorBasis` を返す。`vectors()` は昇順 | $$O(B^2)$$ |
 | `coordinates(value)` | `vectors()` の何番目を XOR するかをビットで表す。作れなければ `nullopt` | $$O(r)$$ |
-| `combine(coefficients)` | `coordinates` の逆。`rank()` 以上のビットは 0 とする | $$O(r)$$ |
+| `combine(coefficients)` | `coordinates` の逆。`rank()` 以上のビットは 0 とする | 係数の立っているビット数を $$k$$ として $$O(k)$$。係数 0 は $$O(1)$$ |
 | `kth(k,x = 0)` | $$S_x$$ の昇順で 0 始まり `k` 番目。範囲外なら `nullopt` | $$O(B)$$ |
 | `count_less(value,x = 0)` / `count_leq(value,x = 0)` | $$S_x$$ のうち、`value` 未満／以下の個数 | $$O(B)$$ |
 | `count_range(lower,upper,x = 0)` | $$S_x$$ のうち半開区間 `[lower,upper)` に入る個数。`lower <= upper` | $$O(B)$$ |

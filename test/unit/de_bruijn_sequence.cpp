@@ -1,4 +1,4 @@
-#include "sequence/de_bruijn_sequence.hpp"
+#include "construction/de_bruijn_sequence.hpp"
 #include <cassert>
 #include <limits>
 

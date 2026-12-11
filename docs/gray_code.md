@@ -1,13 +1,15 @@
 ---
 title: Gray Code
-documentation_of: //sequence/gray_code.hpp
-library_category: sequence
+documentation_of: //construction/gray_code.hpp
+redirect_from:
+- /sequence/gray_code.hpp.html
+library_category: construction
 ---
 
 反射 Gray Code では、$$0$$ 以上 $$2^b$$ 未満の整数を 1 回ずつ並べます。$$b \ge 1$$ なら、隣接要素と巡回時の末尾・先頭は 1 ビットだけ異なります。添字は 0 始まりです。
 
 ```cpp
-#include "lib/sequence/gray_code.hpp"
+#include "lib/construction/gray_code.hpp"
 #include <cassert>
 
 int main() {

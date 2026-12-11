@@ -1,13 +1,15 @@
 ---
 title: Complete Mapping
-documentation_of: //sequence/complete_mapping.hpp
-library_category: sequence
+documentation_of: //construction/complete_mapping.hpp
+redirect_from:
+- /sequence/complete_mapping.hpp.html
+library_category: construction
 ---
 
 法 $$n$$ の剰余類上で、$$p_i$$ と $$(i+p_i)\bmod n$$ がどちらも $$0,\ldots,n-1$$ の順列になるような列 $$p$$ を構築します。
 
 ```cpp
-#include "lib/sequence/complete_mapping.hpp"
+#include "lib/construction/complete_mapping.hpp"
 #include <cassert>
 
 int main() {

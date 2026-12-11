@@ -1,4 +1,4 @@
-#include "sequence/skolem_sequence.hpp"
+#include "construction/skolem_sequence.hpp"
 #include <cassert>
 #include <vector>
 

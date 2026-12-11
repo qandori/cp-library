@@ -31,6 +31,18 @@
 | `components/ntt.hpp` | NTT（998244353） | [使い方](docs/ntt.md) |
 | `components/fps_light_ntt.hpp` | 軽量 FPS の NTT・畳み込み | [使い方](docs/fps_light_ntt.md) |
 
+### construction
+
+| ファイル | 内容 | 使い方 |
+| --- | --- | --- |
+| `construction/complete_mapping.hpp` | Complete Mapping の構築 | [使い方](docs/complete_mapping.md) |
+| `construction/de_bruijn_sequence.hpp` | De Bruijn Sequence の構築 | [使い方](docs/de_bruijn_sequence.md) |
+| `construction/gray_code.hpp` | Gray Code の変換・逆変換・生成 | [使い方](docs/gray_code.md) |
+| `construction/lis_lds_permutation.hpp` | LIS・LDS の長さを指定する順列の構築 | [使い方](docs/lis_lds_permutation.md) |
+| `construction/magic_square.hpp` | 魔方陣の構築 | [使い方](docs/magic_square.md) |
+| `construction/skolem_sequence.hpp` | Skolem Sequence の構築 | [使い方](docs/skolem_sequence.md) |
+| `construction/xor_complete_mapping.hpp` | XOR Complete Mapping の構築 | [使い方](docs/xor_complete_mapping.md) |
+
 ### convolution
 
 | ファイル | 内容 | 使い方 |
@@ -311,7 +323,6 @@
 
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
-| `math/magic_square.hpp` | 魔方陣の構築 | [使い方](docs/magic_square.md) |
 | `math/binomial_prefix_sum.hpp` | 二項係数の先頭区間和 | [使い方](docs/binomial_prefix_sum.md) |
 | `math/binomial_prefix_sum_light.hpp` | 軽量版の二項係数の先頭区間和 | [使い方](docs/binomial_prefix_sum_light.md) |
 | `math/binomial_prefix_sum_incremental.hpp` | 二項係数の先頭区間和（差分更新） | [使い方](docs/binomial_prefix_sum_incremental.md) |
@@ -381,16 +392,10 @@
 | `tree/cartesian_tree.hpp` | Cartesian Tree（根・親・左右の子） | [使い方](docs/cartesian_tree.md) |
 | `tree/permutation_tree.hpp` | Permutation Tree（共通区間分解木） | [使い方](docs/permutation_tree.md) |
 | `sequence/lis.hpp` | 最長増加部分列（長さ・復元） | [使い方](docs/lis.md) |
-| `sequence/lis_lds_permutation.hpp` | LIS・LDS の長さを指定する順列の構築 | [使い方](docs/lis_lds_permutation.md) |
 | `sequence/permutation_rank.hpp` | 順列の辞書順順位・復元 | [使い方](docs/permutation_rank.md) |
-| `sequence/complete_mapping.hpp` | Complete Mapping の構築 | [使い方](docs/complete_mapping.md) |
-| `sequence/de_bruijn_sequence.hpp` | De Bruijn Sequence の構築 | [使い方](docs/de_bruijn_sequence.md) |
-| `sequence/gray_code.hpp` | Gray Code の変換・逆変換・生成 | [使い方](docs/gray_code.md) |
 | `sequence/inversion_count.hpp` | 転倒数・最小隣接交換回数 | [使い方](docs/inversion_count.md) |
 | `sequence/run_length_encoding.hpp` | 連長圧縮（RLE） | [使い方](docs/run_length_encoding.md) |
-| `sequence/skolem_sequence.hpp` | Skolem Sequence の構築 | [使い方](docs/skolem_sequence.md) |
 | `sequence/weighted_lis.hpp` | 重み付き最長増加部分列 | [使い方](docs/weighted_lis.md) |
-| `sequence/xor_complete_mapping.hpp` | XOR Complete Mapping の構築 | [使い方](docs/xor_complete_mapping.md) |
 
 ### string
 

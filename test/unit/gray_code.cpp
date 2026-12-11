@@ -1,4 +1,4 @@
-#include "sequence/gray_code.hpp"
+#include "construction/gray_code.hpp"
 #include <bit>
 #include <cassert>
 

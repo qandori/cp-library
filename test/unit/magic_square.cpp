@@ -1,4 +1,4 @@
-#include "math/magic_square.hpp"
+#include "construction/magic_square.hpp"
 #include <cassert>
 
 static void check(int n) {

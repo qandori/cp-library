@@ -1,4 +1,4 @@
-#include "sequence/xor_complete_mapping.hpp"
+#include "construction/xor_complete_mapping.hpp"
 #include <cassert>
 #include <limits>
 #include <vector>

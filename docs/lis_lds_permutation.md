@@ -1,13 +1,15 @@
 ---
 title: LIS・LDS の長さを指定する順列
-documentation_of: //sequence/lis_lds_permutation.hpp
-library_category: sequence
+documentation_of: //construction/lis_lds_permutation.hpp
+redirect_from:
+- /sequence/lis_lds_permutation.hpp.html
+library_category: construction
 ---
 
 長さ $$n$$、狭義の最長増加部分列（LIS）の長さ $$a$$、狭義の最長減少部分列（LDS）の長さ $$b$$ を指定して順列を 1 つ構築します。
 
 ```cpp
-#include "lib/sequence/lis_lds_permutation.hpp"
+#include "lib/construction/lis_lds_permutation.hpp"
 #include <cassert>
 
 int main() {

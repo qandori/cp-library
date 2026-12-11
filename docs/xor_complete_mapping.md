@@ -1,13 +1,15 @@
 ---
 title: XOR Complete Mapping
-documentation_of: //sequence/xor_complete_mapping.hpp
-library_category: sequence
+documentation_of: //construction/xor_complete_mapping.hpp
+redirect_from:
+- /sequence/xor_complete_mapping.hpp.html
+library_category: construction
 ---
 
 $$n$$ が正の 2 冪のとき、$$p_i$$ と $$p_i\mathbin{\mathtt{xor}}i$$ がどちらも $$0,\ldots,n-1$$ の順列になるような列 $$p$$ を構築します。
 
 ```cpp
-#include "lib/sequence/xor_complete_mapping.hpp"
+#include "lib/construction/xor_complete_mapping.hpp"
 #include <cassert>
 
 int main() {

@@ -1,13 +1,15 @@
 ---
 title: De Bruijn Sequence
-documentation_of: //sequence/de_bruijn_sequence.hpp
-library_category: sequence
+documentation_of: //construction/de_bruijn_sequence.hpp
+redirect_from:
+- /sequence/de_bruijn_sequence.hpp.html
+library_category: construction
 ---
 
 $$q$$ 種類の記号からなる長さ $$k$$ の列が、すべてちょうど 1 回ずつ連続区間として現れる巡回列を構築します。巡回列の長さは $$q^k$$ です。
 
 ```cpp
-#include "lib/sequence/de_bruijn_sequence.hpp"
+#include "lib/construction/de_bruijn_sequence.hpp"
 #include <cassert>
 
 int main() {

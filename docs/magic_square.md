@@ -1,13 +1,15 @@
 ---
 title: 魔方陣
-documentation_of: //math/magic_square.hpp
-library_category: math/combinatorics
+documentation_of: //construction/magic_square.hpp
+redirect_from:
+- /math/magic_square.hpp.html
+library_category: construction
 ---
 
 $$1$$ から $$n^2$$ までの整数を 1 回ずつ使い、すべての行・列と、両隅を結ぶ 2 本の対角線の和が等しい $$n\times n$$ の行列を構築します。各和は $$n(n^2+1)/2$$ です。
 
 ```cpp
-#include "lib/math/magic_square.hpp"
+#include "lib/construction/magic_square.hpp"
 #include <cassert>
 
 int main() {

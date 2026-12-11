@@ -1,13 +1,15 @@
 ---
 title: Skolem Sequence
-documentation_of: //sequence/skolem_sequence.hpp
-library_category: sequence
+documentation_of: //construction/skolem_sequence.hpp
+redirect_from:
+- /sequence/skolem_sequence.hpp.html
+library_category: construction
 ---
 
 次数 $$n$$ の Skolem Sequence は長さ $$2n$$ の整数列です。$$1$$ 以上 $$n$$ 以下の各整数 $$k$$ がちょうど 2 回現れ、その 2 つの添字の差は $$k$$ です。$$n$$ が非負で、$$n \bmod 4$$ が $$0$$ または $$1$$ のときに構築できます。
 
 ```cpp
-#include "lib/sequence/skolem_sequence.hpp"
+#include "lib/construction/skolem_sequence.hpp"
 #include <cassert>
 
 int main() {

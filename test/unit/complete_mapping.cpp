@@ -1,4 +1,4 @@
-#include "sequence/complete_mapping.hpp"
+#include "construction/complete_mapping.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstdint>

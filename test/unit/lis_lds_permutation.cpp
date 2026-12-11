@@ -1,4 +1,4 @@
-#include "sequence/lis_lds_permutation.hpp"
+#include "construction/lis_lds_permutation.hpp"
 #include "sequence/lis.hpp"
 #include <algorithm>
 #include <cassert>

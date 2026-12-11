@@ -11,6 +11,10 @@ namespace suffix_array_detail {
 template <class Sequence>
 std::vector<int> ordered(const Sequence &s) {
 	assert(s.size() <= std::size_t(std::numeric_limits<int>::max()));
+	using T = typename Sequence::value_type;
+	if constexpr (std::is_integral_v<T> && sizeof(T) == 1) {
+		if (s.size() > 256) return byte_sequence<std::is_signed_v<T>>(s);
+	}
 	std::vector<int> order(s.size()), ranks(s.size());
 	std::iota(order.begin(), order.end(), 0);
 	std::sort(order.begin(), order.end(), [&](int a, int b) { return s[a] < s[b]; });

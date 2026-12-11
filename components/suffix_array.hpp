@@ -211,13 +211,17 @@ std::vector<int> induced_sort(const Sequence &s, int upper) {
 	return sa;
 }
 
-inline std::vector<int> bytes(std::string_view s) {
+template <bool Signed, class Sequence>
+std::vector<int> byte_sequence(const Sequence &s) {
 	assert(s.size() <= std::size_t(std::numeric_limits<int>::max()));
 	if (s.empty()) return {};
 	std::array<int, 256> codes{};
 	for (unsigned char c : s) codes[c] = 1;
 	int alphabet = 0;
-	for (int &code : codes) if (code) code = ++alphabet;
+	for (int i = 0; i < 256; ++i) {
+		int &code = codes[i ^ (Signed ? 128 : 0)];
+		if (code) code = ++alphabet;
+	}
 	int n = static_cast<int>(s.size());
 	if (alphabet == 1) {
 		std::vector<int> sa(n);
@@ -233,6 +237,8 @@ inline std::vector<int> bytes(std::string_view s) {
 	};
 	return alphabet < 256 ? build.template operator()<unsigned char>() : build.template operator()<std::uint16_t>();
 }
+
+inline std::vector<int> bytes(std::string_view s) { return byte_sequence<false>(s); }
 }
 
 #if defined(__GNUC__) && !defined(__clang__)

@@ -24,66 +24,46 @@ class Convolution {
 	blocked_poly::Arena arena_;
 	blocked_poly::Transform transform_;
 	Word *a_, *b_;
+public:
 	static int log_length(size_t n, size_t m) {
 		if (n == 0 || m == 0 || n > (1u << 23) || m > (1u << 23) || n + m - 1 > (1u << 23)) std::abort();
 		return std::max(6, int(std::bit_width(n + m - 2)));
 	}
-public:
 	Convolution(size_t n, size_t m) : Convolution(n, m, nullptr) {}
 	Convolution(size_t n, size_t m, Word* borrowed)
-		: n_(n), m_(m), len_(size_t(1) << log_length(n, m)),
-		  arena_(blocked_poly::Transform::words(log_length(n, m)) + (borrowed ? 1 : 2) * blocked_poly::Arena::footprint(len_)),
-		  transform_(arena_, log_length(n, m)), a_(borrowed ? borrowed : arena_.take(len_).data()), b_(arena_.take(len_).data()) {
-		if (n == 0 || m == 0 || log_length(n, m) > 23) std::abort();
-	}
-	static bool fits(size_t n, size_t m) {
-		const int lg = log_length(n, m);
-		return lg % 2 == 0 && lg >= 10 && 2 * std::max(n, m) <= size_t(1) << lg;
+		: Convolution(n, m, borrowed, log_length(n, m)) {}
+	Convolution(size_t n, size_t m, Word* borrowed, int lg, bool square = false)
+		: n_(n), m_(m), len_(size_t(1) << lg),
+		  arena_(blocked_poly::Transform::words(lg) + (borrowed ? 0 : blocked_poly::Arena::footprint(len_)) + (square ? 0 : blocked_poly::Arena::footprint(len_))),
+		  transform_(arena_, lg), a_(borrowed ? borrowed : arena_.take(len_).data()), b_(square ? a_ : arena_.take(len_).data()) {
+		assert(n && m && std::max(n, m) <= len_ && lg <= 23);
 	}
 	Word* a() { return a_; }
 	Word* b() { return b_; }
 	const Word* multiply(bool square = false) {
 		transform_.forward(ConstWords(b_, m_), 0, Words(b_, len_));
-		if (square) transform_.inverse_product(ConstWords(b_, len_), ConstWords(b_, len_), Words(a_, len_),
-			blocked_poly::Half::kBoth, detail::power(detail::kR, kernels::kP - 2));
-		else transform_.cyclic_product(ConstWords(a_, n_), 0,
-			Words(a_, len_), ConstWords(b_, len_), blocked_poly::Half::kBoth, detail::power(detail::kR, kernels::kP - 2));
+		return finish(blocked_poly::detail::Source(a_, n_, 0), square);
+	}
+	void multiply(std::span<const mint> a, std::span<const mint> b, blocked_poly::Half output) {
+		blocked_poly::detail::mint_forward(transform_, b, Words(b_, len_));
+		finish(blocked_poly::detail::MintSource(a), a.data() == b.data() && a.size() == b.size(), output);
+	}
+private:
+	template <class Input>
+	const Word* finish(const Input& left, bool square, blocked_poly::Half output = blocked_poly::Half::kBoth) {
+		using namespace blocked_poly::detail;
+		const Word* roots = transform_.roots();
+		const Word* inverse = transform_.inverse_roots();
+		const ProductBottom product{roots, inverse, b_};
+		const Word scale = kInverseScales[0][std::countr_zero(len_)];
+		const Words out(a_, len_);
+		if (square) transform_with(out, left, InverseProductBottom{product, b_}, roots, inverse, scale, output);
+		else transform_with(out, left, product, roots, inverse, scale, output);
 		return a_;
 	}
 };
 }
 using Product = ntt::Convolution;
-using ntt::detail::Vec, ntt::detail::Factor, ntt::detail::add, ntt::detail::diff, ntt::detail::kP, ntt::detail::reduce;
-inline Vec times(Vec x, const Factor& f) { return ntt::detail::multiply(x, f); }
-inline Vec diff_canonical(Vec x, Vec y) { return _mm256_sub_epi32(_mm256_add_epi32(x, ntt::detail::broadcast(kP)), y); }
-class Subtrees {
-	const Word *roots_, *inverse_;
-public:
-	Subtrees(const Word* r, const Word* ir) : roots_(r), inverse_(ir) {}
-	void visit(Vec* a, Vec* b, size_t nv, size_t k) const {
-		using namespace blocked_poly::detail;
-		Recursion<ForwardBottom>(roots_, inverse_, ForwardBottom{roots_}).visit(reinterpret_cast<Word*>(b), nv, k);
-		ProductBottom bottom{roots_, inverse_, reinterpret_cast<Word*>(b), k * nv};
-		Recursion<ProductBottom>(roots_, inverse_, bottom).visit(reinterpret_cast<Word*>(a), nv, k);
-	}
-};
-inline void forward_radix8(Vec* f, size_t q, const Word* roots) {
-	const Factor i(roots[1], roots[9]), y(roots[2], roots[10]), z(roots[3], roots[11]);
-	for (size_t j = 0; j < q; ++j) {
-		const Vec f0 = f[j], f1 = f[j + q], f2 = f[j + 2 * q], f3 = f[j + 3 * q];
-
-		const Vec g0 = add(f0, f2), g1 = add(f1, f3);
-		const Vec h0 = diff_canonical(f0, f2), ih1 = times(diff_canonical(f1, f3), i);
-		f[j] = add(g0, g1), f[j + q] = diff(g0, g1);
-		f[j + 2 * q] = add(h0, ih1), f[j + 3 * q] = diff(h0, ih1);
-
-		const Vec if2 = times(f2, i), if3 = times(f3, i);
-		const Vec u0 = reduce(add(f0, if2), 2 * kP), v0 = reduce(diff(f0, if2), 2 * kP);
-		const Vec yu1 = times(add(f1, if3), y), zv1 = times(diff(f1, if3), z);
-		f[j + 4 * q] = add(u0, yu1), f[j + 5 * q] = diff(u0, yu1);
-		f[j + 6 * q] = add(v0, zv1), f[j + 7 * q] = diff(v0, zv1);
-	}
-}
 inline void copy_input(const std::vector<mint> &in, Word *out, size_t len) {
 	size_t i = 0;
 	const auto p = _mm256_set1_epi32(mint::mod());
@@ -111,27 +91,45 @@ inline void copy_input_mint(const std::vector<mint>& in, mint* out) {
 }
 
 template <class Plan>
-inline std::vector<mint> run_borrowed_as(const std::vector<mint>& a, const std::vector<mint>& b) {
-	const size_t len = size_t(1) << std::max(6, int(std::bit_width(a.size() + b.size() - 2)));
+inline std::vector<mint> cyclic_prefix(std::span<const mint> a, std::span<const mint> b, size_t len,
+		size_t count, size_t capacity) {
 	constexpr size_t alignment = 32;
-	const size_t words = len + 16 + alignment / sizeof(mint) - 1, size = a.size() + b.size() - 1;
+	const size_t words = len + 16 + alignment / sizeof(mint) - 1;
 	std::vector<mint> result;
-	prepare_fps_output(result, words);
-	result.assign(words, mint::word(0));
+	prepare_fps_output(result, std::max(words, capacity));
+	result.resize(words);
 	const auto address = reinterpret_cast<std::uintptr_t>(result.data());
 	const size_t offset = ((alignment - (address & (alignment - 1))) & (alignment - 1)) / sizeof(mint);
 	mint* const to = result.data() + offset;
-	Plan plan(a.size(), b.size(), reinterpret_cast<Word*>(to));
-	if (&a != &b) copy_input_mint(a, to);
-	copy_input(b, plan.b(), len);
-	plan.multiply(&a == &b);
-	if (offset) std::memmove(static_cast<void*>(result.data()), to, size * sizeof(mint));
-	result.resize(size);
+	Plan plan(a.size(), b.size(), reinterpret_cast<Word*>(to), std::countr_zero(len), a.data() == b.data() && a.size() == b.size());
+	plan.multiply(a, b, count <= len / 2 ? blocked_poly::Half::kLower : blocked_poly::Half::kBoth);
+	if (offset) std::memmove(static_cast<void*>(result.data()), to, count * sizeof(mint));
+	result.resize(count);
 	return result;
 }
 
-inline std::vector<mint> run_borrowed(const std::vector<mint>& a, const std::vector<mint>& b) {
-	return run_borrowed_as<Product>(a, b);
+template <class Plan>
+inline std::vector<mint> run_borrowed_as(std::span<const mint> a, std::span<const mint> b) {
+	const size_t padded = size_t(1) << Plan::log_length(a.size(), b.size());
+	const size_t size = a.size() + b.size() - 1, len = padded / 2;
+	if (len < 64 || size > len + len / 4 || std::max(a.size(), b.size()) > len)
+		return cyclic_prefix<Plan>(a, b, padded, size, size);
+	const size_t excess = size - len;
+	auto result = cyclic_prefix<Plan>(a, b, len, len, size);
+	result.resize(size);
+	std::vector<mint> prefix;
+	if (excess * std::uint64_t(excess) > len)
+		prefix = cyclic_prefix<Plan>(a.first(excess), b.first(excess), std::max<size_t>(64, std::bit_ceil(2 * excess - 1)), excess, excess);
+	else {
+		prefix.resize(excess);
+		for (size_t i = 0; i < excess; ++i)
+			for (size_t j = 0; j <= i; ++j) prefix[i] += a[j] * b[i - j];
+	}
+	for (size_t i = 0; i < excess; ++i) {
+		result[len + i] = mint::word(blocked_poly::mint_scalar(result[i] - prefix[i]));
+		result[i] = mint::word(blocked_poly::mint_scalar(prefix[i]));
+	}
+	return result;
 }
 
 template <class Plan>

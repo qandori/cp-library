@@ -145,12 +145,11 @@ inline constexpr std::size_t kTextBytes = 10 * kBlock;
 
 namespace fps_detail {
 [[gnu::always_inline]] inline __m256i io_values(__m256i x) {
-	const auto p = _mm256_set1_epi32(mint::mod()), ni = _mm256_set1_epi32(998244351);
-	auto even = _mm256_and_si256(x, _mm256_set1_epi64x(0xffffffffULL));
-	auto odd = _mm256_srli_epi64(x, 32);
-	even = _mm256_add_epi64(even, _mm256_mul_epu32(_mm256_mul_epu32(even, ni), p));
-	odd = _mm256_add_epi64(odd, _mm256_mul_epu32(_mm256_mul_epu32(odd, ni), p));
-	const auto value = _mm256_blend_epi32(_mm256_srli_epi64(even, 32), odd, 0xaa);
+	const auto p = _mm256_set1_epi32(mint::mod());
+	const auto q = _mm256_mullo_epi32(x, _mm256_set1_epi32(-998244351));
+	const auto even = _mm256_srli_epi64(_mm256_mul_epu32(q, p), 32);
+	const auto odd = _mm256_mul_epu32(_mm256_srli_epi64(q, 32), p);
+	const auto value = _mm256_sub_epi32(p, _mm256_blend_epi32(even, odd, 0xaa));
 	return _mm256_min_epu32(value, _mm256_sub_epi32(value, p));
 }
 

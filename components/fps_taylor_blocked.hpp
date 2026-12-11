@@ -29,7 +29,37 @@ inline constexpr auto kTable = []<size_t... I>(std::index_sequence<I...>) {
 }
 namespace taylor_detail {
 namespace ntt = multiply_detail::ntt;
-using ntt::detail::add, ntt::detail::broadcast, ntt::detail::diff, ntt::detail::kP, ntt::detail::kR, ntt::detail::multiply_mod, ntt::detail::power, ntt::detail::reduce, ntt::detail::slot, multiply_detail::Subtrees, ntt::detail::Vec, blocked_poly::detail::load, blocked_poly::detail::low, blocked_poly::detail::store;
+using ntt::detail::add, ntt::detail::broadcast, ntt::detail::diff, ntt::detail::kP, ntt::detail::kR, ntt::detail::multiply_mod, ntt::detail::power, ntt::detail::reduce, ntt::detail::slot, ntt::detail::Factor, ntt::detail::Vec, blocked_poly::detail::load, blocked_poly::detail::low, blocked_poly::detail::store;
+inline Vec times(Vec x, const Factor& f) { return ntt::detail::multiply(x, f); }
+inline Vec diff_canonical(Vec x, Vec y) { return _mm256_sub_epi32(_mm256_add_epi32(x, ntt::detail::broadcast(kP)), y); }
+class Subtrees {
+	const Word *roots_, *inverse_;
+public:
+	Subtrees(const Word* r, const Word* ir) : roots_(r), inverse_(ir) {}
+	void visit(Vec* a, Vec* b, size_t nv, size_t k) const {
+		using namespace blocked_poly::detail;
+		Recursion<ForwardBottom>(roots_, inverse_, ForwardBottom{roots_}).visit(reinterpret_cast<Word*>(b), nv, k);
+		ProductBottom bottom{roots_, inverse_, reinterpret_cast<Word*>(b), k * nv};
+		Recursion<ProductBottom>(roots_, inverse_, bottom).visit(reinterpret_cast<Word*>(a), nv, k);
+	}
+};
+inline void forward_radix8(Vec* f, size_t q, const Word* roots) {
+	const Factor i(roots[1], roots[9]), y(roots[2], roots[10]), z(roots[3], roots[11]);
+	for (size_t j = 0; j < q; ++j) {
+		const Vec f0 = f[j], f1 = f[j + q], f2 = f[j + 2 * q], f3 = f[j + 3 * q];
+
+		const Vec g0 = add(f0, f2), g1 = add(f1, f3);
+		const Vec h0 = diff_canonical(f0, f2), ih1 = times(diff_canonical(f1, f3), i);
+		f[j] = add(g0, g1), f[j + q] = diff(g0, g1);
+		f[j + 2 * q] = add(h0, ih1), f[j + 3 * q] = diff(h0, ih1);
+
+		const Vec if2 = times(f2, i), if3 = times(f3, i);
+		const Vec u0 = reduce(add(f0, if2), 2 * kP), v0 = reduce(diff(f0, if2), 2 * kP);
+		const Vec yu1 = times(add(f1, if3), y), zv1 = times(diff(f1, if3), z);
+		f[j + 4 * q] = add(u0, yu1), f[j + 5 * q] = diff(u0, yu1);
+		f[j + 6 * q] = add(v0, zv1), f[j + 7 * q] = diff(v0, zv1);
+	}
+}
 inline Word inverse(Word x) { return power(x, kP - 2); }
 inline Word mont(Word x) { return multiply_mod(x, kR); }
 inline Vec odd_lanes(Vec x) { return _mm256_srli_epi64(x, 32); }
@@ -108,8 +138,8 @@ public:
 		weights(c);
 		auto* av = reinterpret_cast<Vec*>(a_);
 		auto* bv = reinterpret_cast<Vec*>(b_);
-		multiply_detail::forward_radix8(av, q, roots_);
-		multiply_detail::forward_radix8(bv, q, roots_);
+		forward_radix8(av, q, roots_);
+		forward_radix8(bv, q, roots_);
 		for (size_t t = 0; t < 8; ++t) {
 			Word& x = b_[8 * q * t];
 			x = (x % kP + (t < 4 ? 1 : kP - 1)) % kP;

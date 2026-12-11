@@ -28,6 +28,15 @@ int main() {
 		require(a * a == expected);
 		require(convolution(static_cast<const std::vector<mint> &>(a), static_cast<const std::vector<mint> &>(a)) == static_cast<const std::vector<mint> &>(expected));
 	}
+	for (int excess : {0, 1, 15, 16, 17, 31, 32, 33, 63, 64, 65}) {
+		const int n = 129, m = 257 + excess - n;
+		fps a(n), b(m), expected(n + m - 1);
+		for (auto& x : a) x = mint::word(mint::mod() + rng() % mint::mod());
+		for (auto& x : b) x = mint::word(mint::mod() + rng() % mint::mod());
+		for (int i = 0; i < n; ++i)
+			for (int j = 0; j < m; ++j) expected[i + j] += a[i] * b[j];
+		require(a * b == expected && b * a == expected);
+	}
 	const fps empty;
 	for (int n : {33, 65, 256, 513, 4096, 32769, 131072}) {
 		fps a(n);

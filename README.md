@@ -380,6 +380,7 @@
 | `tree/cartesian_tree.hpp` | Cartesian Tree（根・親・左右の子） | [使い方](docs/cartesian_tree.md) |
 | `tree/permutation_tree.hpp` | Permutation Tree（共通区間分解木） | [使い方](docs/permutation_tree.md) |
 | `sequence/lis.hpp` | 最長増加部分列（長さ・復元） | [使い方](docs/lis.md) |
+| `sequence/lis_lds_permutation.hpp` | LIS・LDS の長さを指定する順列の構築 | [使い方](docs/lis_lds_permutation.md) |
 | `sequence/permutation_rank.hpp` | 順列の辞書順順位・復元 | [使い方](docs/permutation_rank.md) |
 | `sequence/complete_mapping.hpp` | Complete Mapping の構築 | [使い方](docs/complete_mapping.md) |
 | `sequence/gray_code.hpp` | Gray Code の変換・逆変換・生成 | [使い方](docs/gray_code.md) |

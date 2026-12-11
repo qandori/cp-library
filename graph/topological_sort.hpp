@@ -23,17 +23,16 @@ std::optional<std::vector<int>> topological_sort(const G &graph) {
 	order.reserve(n);
 	if constexpr (Lexicographical) {
 		std::vector<int> ready;
-		for (int v = 0; v < n; ++v) if (!indegree[v]) ready.push_back(v);
 		std::optional<PredecessorSet> ready_set;
-		bool use_set = ready.size() > 128;
-		if (use_set) {
-			ready_set.emplace(n);
-			for (int v : ready) ready_set->insert(v);
-			ready.clear();
-		} else std::make_heap(ready.begin(), ready.end(), std::greater<int>{});
-		while (use_set || !ready.empty()) {
+		bool use_set = false;
+		int next = 0;
+		while (true) {
 			int v;
-			if (use_set) {
+			if (!use_set && ready.empty()) {
+				while (next < n && indegree[next]) ++next;
+				if (next == n) break;
+				v = next++;
+			} else if (use_set) {
 				v = ready_set->min();
 				ready_set->erase(v);
 			} else {
@@ -42,7 +41,7 @@ std::optional<std::vector<int>> topological_sort(const G &graph) {
 				ready.pop_back();
 			}
 			order.push_back(v);
-			for (int to : graph[v]) if (--indegree[to] == 0) {
+			for (int to : graph[v]) if (--indegree[to] == 0 && to < next) {
 				if (use_set) ready_set->insert(to);
 				else {
 					ready.push_back(to);

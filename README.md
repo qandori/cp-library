@@ -387,6 +387,7 @@
 | `sequence/run_length_encoding.hpp` | 連長圧縮（RLE） | [使い方](docs/run_length_encoding.md) |
 | `sequence/skolem_sequence.hpp` | Skolem Sequence の構築 | [使い方](docs/skolem_sequence.md) |
 | `sequence/weighted_lis.hpp` | 重み付き最長増加部分列 | [使い方](docs/weighted_lis.md) |
+| `sequence/xor_complete_mapping.hpp` | XOR Complete Mapping の構築 | [使い方](docs/xor_complete_mapping.md) |
 
 ### string
 

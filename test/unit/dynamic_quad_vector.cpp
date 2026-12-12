@@ -281,9 +281,9 @@ void pair_rank_boundaries(int n) {
 	std::vector<std::uint8_t> expected(n);
 	for (int i = 0; i < n; ++i) expected[i] = std::uint8_t((i * 13 + i / 19) % 4);
 	Vector actual(expected);
-	int count = n <= Block ? 1 : (n - 1) / (Block * 3 / 4) + 1, position = 0;
+	int count = n <= Block ? 1 : (n - 1) / (Block * 3 / 4) + 1;
 	std::vector<int> boundaries{0};
-	for (int i = 0; i < count; ++i) boundaries.push_back(position += n / count + (i < n % count));
+	for (int i = 1; i <= count; ++i) boundaries.push_back((i * n + count - 1) / count);
 	check_boundaries(actual, expected, boundaries);
 	for (int iteration = 0; iteration < 6; ++iteration) {
 		int from = boundaries[boundaries.size() / 2] + iteration - 3, to = iteration & 1 ? 0 : n - 1;
@@ -296,7 +296,36 @@ void pair_rank_boundaries(int n) {
 	}
 }
 
+void built_rank_updates() {
+	using Vector = dynamic_wavelet_detail::QuadVector<128, 4>;
+	for (int n : {129, 383, 384, 385, 512, 513, 2027, 2048, 2049}) {
+		std::vector<std::uint8_t> a(n);
+		for (int i = 0; i < n; ++i) a[i] = (i * 7 + i / 37) % 4;
+		Vector built(a), copy = built, moved;
+		moved.swap(copy);
+		assert(copy.empty());
+		check_boundaries(moved, a);
+		for (int op = 0; op < 4; ++op) {
+			auto v = moved;
+			auto b = a;
+			int digit = (a[0] + 1) % 4;
+			if (op == 0) v.set_rank(0, digit), b[0] = digit;
+			if (op == 1) v.insert(0, digit), b.insert(b.begin(), digit);
+			if (op == 2) v.erase_rank(0), b.erase(b.begin());
+			if (op == 3) {
+				v.move_rank(0, n - 1, digit);
+				b.erase(b.begin());
+				b.push_back(digit);
+			}
+			check_boundaries(v, b);
+			v.build(a);
+			check_boundaries(v, a);
+		}
+	}
+}
+
 int main() {
+	built_rank_updates();
 	uniform_test<128>(); uniform_test<1024>(); uniform_test<32768>();
 	random_test<128, 4>(); random_test<192, 8>(); random_test<256, 32>(); random_test<1024, 32>(); random_test<32768, 4>();
 	structure<128, 4>(); structure<192, 8>(); structure<128, 32>(); default_height();

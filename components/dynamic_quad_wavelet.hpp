@@ -84,6 +84,13 @@ class QuadMatrix {
 				if (uniform != value) return result + (uniform < value ? r - l : 0);
 				continue;
 			}
+			if (r - l == 1) {
+				auto [rank, actual] = rows[d].access_rank(l);
+				if (actual != value) return result + int(actual < value);
+				l = offsets[d][value] + rank;
+				r = l + 1;
+				continue;
+			}
 			auto [a, b] = rows[d].ranks(l, r);
 			for (int v = 0; v < value; ++v) result += b[v] - a[v];
 			l = offsets[d][value] + a[value]; r = offsets[d][value] + b[value];
@@ -260,8 +267,9 @@ class QuadMatrix {
 			if (uniform >= 0) { result = extend(result, uniform, d); continue; }
 			if (r - l == 1) return decode(suffix(l, result, d));
 			auto [a, b] = rows[d].ranks(l, r);
-			int value = 0;
-			while (k >= b[value] - a[value]) { k -= b[value] - a[value]; ++value; }
+			int first = b[0] - a[0], second = first + (b[1] - a[1]), third = r - l - (b[3] - a[3]);
+			int value = (k >= first) + (k >= second) + (k >= third);
+			k -= k >= second ? (k >= third ? third : second) : (k >= first ? first : 0);
 			result = extend(result, value, d);
 			l = offsets[d][value] + a[value]; r = offsets[d][value] + b[value];
 		}

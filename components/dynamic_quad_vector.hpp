@@ -33,7 +33,8 @@ class QuadVector {
 		std::array<Word, words> low{}, high{};
 		std::array<std::array<std::uint16_t, 4>, words> prefix{};
 		int length = 0;
-		Counts counts{};
+		Counts counts{}, before{};
+		int start = 0;
 	};
 	struct Node {
 		std::array<int, Branch> ids{};
@@ -45,6 +46,22 @@ class QuadVector {
 	std::vector<Node> nodes;
 	int root = 0, n = 0, free_leaf = 0, free_node = 0, uniform = -1;
 	Counts total{};
+	Word leaf_scale = 0;
+	const Leaf& built_leaf(int& p) const {
+		const auto& leaf = leaves[std::size_t((__uint128_t(p) * leaf_scale) >> 64)];
+		p -= leaf.start;
+		return leaf;
+	}
+	int built_rank(int p, int digit) const {
+		const auto& leaf = built_leaf(p);
+		return leaf.before[digit] + rank_leaf(leaf, p, digit);
+	}
+	Counts built_ranks(int p) const {
+		const auto& leaf = built_leaf(p);
+		auto result = ranks_leaf(leaf, p);
+		for (int d = 0; d < 4; ++d) result[d] += leaf.before[d];
+		return result;
+	}
 	void refresh_uniform() {
 		uniform = -1;
 		if (!n) return;
@@ -135,27 +152,39 @@ class QuadVector {
 #endif
 	}
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
+	__attribute__((target("avx2")))
+	static void pack_avx2(const std::uint8_t* data, int n, Word* low, Word* high) {
+		__m256i used = _mm256_setzero_si256();
+		for (int i = 0; i < n / 64; ++i) {
+			auto a = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data + 64 * i));
+			auto b = _mm256_loadu_si256(reinterpret_cast<const __m256i*>(data + 64 * i + 32));
+			used = _mm256_or_si256(used, _mm256_or_si256(a, b));
+			low[i] = unsigned(_mm256_movemask_epi8(_mm256_slli_epi16(a, 7))) | (Word(_mm256_movemask_epi8(_mm256_slli_epi16(b, 7))) << 32);
+			high[i] = unsigned(_mm256_movemask_epi8(_mm256_slli_epi16(a, 6))) | (Word(_mm256_movemask_epi8(_mm256_slli_epi16(b, 6))) << 32);
+		}
+		assert(_mm256_testz_si256(used, _mm256_set1_epi8(-4)));
+	}
 	__attribute__((target("avx2,popcnt")))
-	static int child_avx2(const Node& node, int p) {
+	static int child_avx2(const int* starts, int count, int p) {
 		auto value = _mm256_set1_epi32(p);
-		auto a = _mm256_cmpgt_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(node.sizes.data())), value);
-		auto b = _mm256_cmpgt_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(node.sizes.data() + 8)), value);
-		auto c = _mm256_cmpgt_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(node.sizes.data() + 16)), value);
-		auto d = _mm256_cmpgt_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(node.sizes.data() + 24)), value);
+		auto a = _mm256_cmpgt_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(starts)), value);
+		auto b = _mm256_cmpgt_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(starts + 8)), value);
+		auto c = _mm256_cmpgt_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(starts + 16)), value);
+		auto d = _mm256_cmpgt_epi32(_mm256_loadu_si256(reinterpret_cast<const __m256i*>(starts + 24)), value);
 		unsigned passed = ~unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(a)))
 			& ~(unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(b))) << 8)
 			& ~(unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(c))) << 16)
 			& ~(unsigned(_mm256_movemask_ps(_mm256_castsi256_ps(d))) << 24);
-		unsigned active = node.count == 32 ? ~0U : (1U << node.count) - 1;
+		unsigned active = count == 32 ? ~0U : (1U << count) - 1;
 		return std::popcount(passed & active) - 1;
 	}
 #if CP_LIBRARY_AVX512
 	__attribute__((target("avx512f,popcnt")))
-	static int child_avx512(const Node& node, int p) {
+	static int child_avx512(const int* starts, int count, int p) {
 		auto value = _mm512_set1_epi32(p);
-		unsigned passed = unsigned(_mm512_cmple_epi32_mask(_mm512_loadu_si512(node.sizes.data()), value));
-		passed |= unsigned(_mm512_cmple_epi32_mask(_mm512_loadu_si512(node.sizes.data() + 16), value)) << 16;
-		unsigned active = node.count == 32 ? ~0U : (1U << node.count) - 1;
+		unsigned passed = unsigned(_mm512_cmple_epi32_mask(_mm512_loadu_si512(starts), value));
+		passed |= unsigned(_mm512_cmple_epi32_mask(_mm512_loadu_si512(starts + 16), value)) << 16;
+		unsigned active = count == 32 ? ~0U : (1U << count) - 1;
 		return std::popcount(passed & active) - 1;
 	}
 #endif
@@ -223,29 +252,30 @@ class QuadVector {
 	}
 #endif
 #endif
-	static int child(const Node& node, int p) {
+	static int locate(const int* starts, int count, int p) {
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
 		if constexpr (Branch == 32) {
 #if CP_LIBRARY_AVX512
-			if (has_avx512()) return child_avx512(node, p);
+			if (has_avx512()) return child_avx512(starts, count, p);
 #endif
-			if (has_avx2()) return child_avx2(node, p);
+			if (has_avx2()) return child_avx2(starts, count, p);
 		}
 #endif
 		if constexpr (Branch <= 8) {
 			int j = 0;
-			while (j + 1 < node.count && p >= node.sizes[j + 1]) ++j;
+			while (j + 1 < count && p >= starts[j + 1]) ++j;
 			return j;
 		} else {
-			int low = 0, high = node.count - 1;
+			int low = 0, high = count - 1;
 			while (low < high) {
 				int middle = (low + high) / 2;
-				if (p < node.sizes[middle + 1]) high = middle;
+				if (p < starts[middle + 1]) high = middle;
 				else low = middle + 1;
 			}
 			return low;
 		}
 	}
+	static int child(const Node& node, int p) { return locate(node.sizes.data(), node.count, p); }
 	static void add_range(Node& node, int first, int last, int size_delta, int digit, int sum_delta) {
 		if (first == last) return;
 #if (defined(__x86_64__) || defined(__i386__)) && (defined(__GNUC__) || defined(__clang__))
@@ -280,7 +310,7 @@ class QuadVector {
 	static int rank_leaf(const Leaf& leaf, int p, int digit) {
 		if (p == leaf.length) return leaf.counts[digit];
 		int w = p >> 6;
-		Word selected = ((digit & 1) ? leaf.low[w] : ~leaf.low[w]) & ((digit & 2) ? leaf.high[w] : ~leaf.high[w]);
+		Word selected = (leaf.low[w] ^ (Word(digit & 1) - 1)) & (leaf.high[w] ^ (Word(digit >> 1) - 1));
 		return leaf.prefix[w][digit] + popcount(selected & mask(p & 63));
 	}
 	static Counts ranks_leaf(const Leaf& leaf, int p) {
@@ -363,22 +393,24 @@ class QuadVector {
 	}
 #if CP_LIBRARY_AVX512
 	__attribute__((target("avx512f")))
-	static void shift_insert_avx512(Leaf& leaf, int first, int last, int digit) {
+	static void insert_eight(Leaf& leaf, int i, int digit, __mmask8 active) {
 		auto ones = _mm512_set1_epi64(1), added = _mm512_set1_epi64(Word(1) << (16 * digit));
+		auto a = _mm512_loadu_si512(leaf.low.data() + i);
+		auto b = _mm512_loadu_si512(leaf.high.data() + i);
+		auto ca = _mm512_srli_epi64(_mm512_loadu_si512(leaf.low.data() + i - 1), 63);
+		auto cb = _mm512_srli_epi64(_mm512_loadu_si512(leaf.high.data() + i - 1), 63);
+		auto shifts = _mm512_slli_epi64(_mm512_or_si512(ca, _mm512_slli_epi64(cb, 1)), 4);
+		auto delta = _mm512_sub_epi64(added, _mm512_sllv_epi64(ones, shifts));
+		auto* out = leaf.prefix.data() + i;
+		_mm512_mask_storeu_epi64(out, active, _mm512_add_epi64(_mm512_loadu_si512(out), delta));
+		_mm512_mask_storeu_epi64(leaf.low.data() + i, active, _mm512_or_si512(_mm512_slli_epi64(a, 1), ca));
+		_mm512_mask_storeu_epi64(leaf.high.data() + i, active, _mm512_or_si512(_mm512_slli_epi64(b, 1), cb));
+	}
+	__attribute__((target("avx512f")))
+	static void shift_insert_avx512(Leaf& leaf, int first, int last, int digit) {
 		int i = last;
-		for (; i - first >= 8; i -= 8) {
-			auto a = _mm512_loadu_si512(leaf.low.data() + i - 7);
-			auto b = _mm512_loadu_si512(leaf.high.data() + i - 7);
-			auto ca = _mm512_srli_epi64(_mm512_loadu_si512(leaf.low.data() + i - 8), 63);
-			auto cb = _mm512_srli_epi64(_mm512_loadu_si512(leaf.high.data() + i - 8), 63);
-			auto shifts = _mm512_slli_epi64(_mm512_or_si512(ca, _mm512_slli_epi64(cb, 1)), 4);
-			auto delta = _mm512_sub_epi64(added, _mm512_sllv_epi64(ones, shifts));
-			auto* out = leaf.prefix.data() + i - 7;
-			_mm512_storeu_si512(out, _mm512_add_epi64(_mm512_loadu_si512(out), delta));
-			_mm512_storeu_si512(leaf.low.data() + i - 7, _mm512_or_si512(_mm512_slli_epi64(a, 1), ca));
-			_mm512_storeu_si512(leaf.high.data() + i - 7, _mm512_or_si512(_mm512_slli_epi64(b, 1), cb));
-		}
-		shift_insert(leaf, first, i, digit);
+		for (; i - first >= 8; i -= 8) insert_eight(leaf, i - 7, digit, 255);
+		if (i > first) insert_eight(leaf, first + 1, digit, __mmask8((1u << (i - first)) - 1));
 	}
 #endif
 	__attribute__((target("avx2")))
@@ -402,23 +434,26 @@ class QuadVector {
 	}
 #if CP_LIBRARY_AVX512
 	__attribute__((target("avx512f")))
-	static void shift_erase_avx512(Leaf& leaf, int first, int last, int digit) {
+	static void erase_eight(Leaf& leaf, int i, int digit, __mmask8 active, __mmask8 next) {
 		auto ones = _mm512_set1_epi64(1), removed = _mm512_set1_epi64(Word(1) << (16 * digit));
+		auto a = _mm512_maskz_loadu_epi64(active, leaf.low.data() + i);
+		auto b = _mm512_maskz_loadu_epi64(active, leaf.high.data() + i);
+		auto ca = _mm512_and_si512(a, ones), cb = _mm512_and_si512(b, ones);
+		auto shifts = _mm512_slli_epi64(_mm512_or_si512(ca, _mm512_slli_epi64(cb, 1)), 4);
+		auto delta = _mm512_sub_epi64(_mm512_sllv_epi64(ones, shifts), removed);
+		auto* out = leaf.prefix.data() + i;
+		_mm512_mask_storeu_epi64(out, active, _mm512_add_epi64(_mm512_maskz_loadu_epi64(active, out), delta));
+		auto next_a = _mm512_maskz_loadu_epi64(next, leaf.low.data() + i + 1);
+		auto next_b = _mm512_maskz_loadu_epi64(next, leaf.high.data() + i + 1);
+		_mm512_mask_storeu_epi64(leaf.low.data() + i, active, _mm512_or_si512(_mm512_srli_epi64(a, 1), _mm512_slli_epi64(next_a, 63)));
+		_mm512_mask_storeu_epi64(leaf.high.data() + i, active, _mm512_or_si512(_mm512_srli_epi64(b, 1), _mm512_slli_epi64(next_b, 63)));
+	}
+	__attribute__((target("avx512f")))
+	static void shift_erase_avx512(Leaf& leaf, int first, int last, int digit) {
 		int i = first;
-		for (; i + 8 <= last; i += 8) {
-			auto a = _mm512_loadu_si512(leaf.low.data() + i);
-			auto b = _mm512_loadu_si512(leaf.high.data() + i);
-			auto ca = _mm512_and_si512(a, ones), cb = _mm512_and_si512(b, ones);
-			auto shifts = _mm512_slli_epi64(_mm512_or_si512(ca, _mm512_slli_epi64(cb, 1)), 4);
-			auto delta = _mm512_sub_epi64(_mm512_sllv_epi64(ones, shifts), removed);
-			auto* out = leaf.prefix.data() + i;
-			_mm512_storeu_si512(out, _mm512_add_epi64(_mm512_loadu_si512(out), delta));
-			auto next_a = _mm512_loadu_si512(leaf.low.data() + i + 1);
-			auto next_b = _mm512_loadu_si512(leaf.high.data() + i + 1);
-			_mm512_storeu_si512(leaf.low.data() + i, _mm512_or_si512(_mm512_srli_epi64(a, 1), _mm512_slli_epi64(next_a, 63)));
-			_mm512_storeu_si512(leaf.high.data() + i, _mm512_or_si512(_mm512_srli_epi64(b, 1), _mm512_slli_epi64(next_b, 63)));
-		}
-		shift_erase(leaf, i, last, digit);
+		for (; i + 8 <= last; i += 8) erase_eight(leaf, i, digit, 255, 255);
+		__mmask8 active = (1u << (last - i + 1)) - 1;
+		erase_eight(leaf, i, digit, active, active >> 1);
 	}
 #endif
 	__attribute__((target("avx2")))
@@ -584,6 +619,7 @@ class QuadVector {
 		return *this;
 	}
 	void swap(QuadVector& other) noexcept {
+		std::swap(leaf_scale, other.leaf_scale);
 		leaves.swap(other.leaves), nodes.swap(other.nodes);
 		std::swap(root, other.root), std::swap(n, other.n), std::swap(total, other.total);
 		std::swap(free_leaf, other.free_leaf), std::swap(free_node, other.free_node), std::swap(uniform, other.uniform);
@@ -593,6 +629,7 @@ class QuadVector {
 	bool empty() const { return !n; }
 	std::size_t memory_usage() const { return leaves.capacity() * sizeof(Leaf) + nodes.capacity() * sizeof(Node); }
 	void clear() {
+		leaf_scale = 0;
 		leaves.clear(), nodes.clear();
 		root = n = free_leaf = free_node = 0;
 		total.fill(0);
@@ -615,22 +652,34 @@ class QuadVector {
 		if (std::all_of(values.begin(), values.end(), [&](std::uint8_t value) { return value == values.front(); })) {
 			std::fill(low.begin(), low.end(), Word(0) - Word(values.front() & 1));
 			std::fill(high.begin(), high.end(), Word(0) - Word(values.front() >> 1));
-		} else for (int i = 0; i < n; ++i) {
-			assert(values[i] < 4);
-			low[i >> 6] |= Word(values[i] & 1) << (i & 63);
-			high[i >> 6] |= Word(values[i] >> 1) << (i & 63);
+		} else {
+			int i = 0;
+#if CP_GNU_X86
+			if (has_avx2()) {
+				pack_avx2(values.data(), n, low.data(), high.data());
+				i = n / 64 * 64;
+			}
+#endif
+			for (; i < n; ++i) {
+				assert(values[i] < 4);
+				low[i >> 6] |= Word(values[i] & 1) << (i & 63);
+				high[i >> 6] |= Word(values[i] >> 1) << (i & 63);
+			}
 		}
 		int target = Block * 3 / 4, count = n <= Block ? 1 : (n - 1) / target + 1;
 		std::size_t capacity = 1;
 		while (capacity < (values.size() - 1) / Block + 1) capacity *= Branch;
 		count = int(std::min(std::size_t(count), capacity));
+		if (count > 1) leaf_scale = Word(((__uint128_t(count) << 64) + n - 1) / n);
 		leaves.reserve(count);
 		std::vector<int> current;
 		current.reserve(count);
 		for (int i = 0, start = 0; i < count; ++i) {
-			int length = n / count + (i < n % count);
+			int length = int((std::int64_t(i + 1) * n + count - 1) / count) - start;
 			Leaf leaf;
 			assign_leaf(leaf, low.data(), high.data(), int(low.size()), start, length);
+			leaf.start = start;
+			leaf.before = total;
 			for (int d = 0; d < 4; ++d) total[d] += leaf.counts[d];
 			current.push_back(make_leaf(leaf));
 			start += length;
@@ -654,6 +703,7 @@ class QuadVector {
 		if (!p || !total[digit]) return 0;
 		if (p == n) return total[digit];
 		if (total[digit] == n) return p;
+		if (leaf_scale) return built_rank(p, digit);
 		return rank_node(root, p, digit);
 	}
 	std::pair<int, int> rank(int l, int r, int digit) const {
@@ -662,6 +712,7 @@ class QuadVector {
 		if (total[digit] == n) return {l, r};
 		if (!l) return {0, rank(r, digit)};
 		if (r == n) return {rank(l, digit), total[digit]};
+		if (leaf_scale) return {built_rank(l, digit), built_rank(r, digit)};
 		auto prefix = [&](int id, int p) {
 			int before = 0;
 			while (!(id & 1)) {
@@ -694,6 +745,7 @@ class QuadVector {
 		if (!p) return {};
 		if (uniform >= 0) { Counts result{}; result[uniform] = p; return result; }
 		if (p == n) return total;
+		if (leaf_scale) return built_ranks(p);
 		return ranks_node(root, p);
 	}
 	std::pair<Counts, Counts> ranks(int l, int r) const {
@@ -701,6 +753,7 @@ class QuadVector {
 		if (uniform >= 0) { Counts x{}, y{}; x[uniform] = l, y[uniform] = r; return {x, y}; }
 		if (!l) return {Counts{}, ranks(r)};
 		if (r == n) return {ranks(l), total};
+		if (leaf_scale) return {built_ranks(l), built_ranks(r)};
 		auto prefix = [&](int id, int p) {
 			Counts before{};
 			while (!(id & 1)) {
@@ -747,6 +800,11 @@ class QuadVector {
 	std::pair<int, int> access_rank(int p) const {
 		assert(0 <= p && p < n);
 		if (uniform >= 0) return {p, uniform};
+		if (leaf_scale) {
+			const auto& leaf = built_leaf(p);
+			int digit = access_leaf(leaf, p);
+			return {leaf.before[digit] + rank_leaf(leaf, p, digit), digit};
+		}
 		int id = root;
 		Counts before{};
 		while (!(id & 1)) {
@@ -761,6 +819,7 @@ class QuadVector {
 		return {before[digit] + rank_leaf(leaf, p, digit), digit};
 	}
 	int insert(int p, int digit) {
+		leaf_scale = 0;
 		assert(0 <= p && p <= n && n < std::numeric_limits<int>::max() && 0 <= digit && digit < 4);
 		if (!root) {
 			Leaf leaf;
@@ -817,6 +876,7 @@ class QuadVector {
 		return before;
 	}
 	std::pair<int, int> erase_rank(int p) {
+		leaf_scale = 0;
 		assert(0 <= p && p < n);
 		std::array<int, 32> path, slots;
 		int id = root, depth = 0;
@@ -855,6 +915,7 @@ class QuadVector {
 		return {rank, digit};
 	}
 	std::tuple<int, int, int> set_rank(int p, int digit) {
+		leaf_scale = 0;
 		assert(0 <= p && p < n && 0 <= digit && digit < 4);
 		if (total[digit] == n) return {p, digit, p};
 		std::array<int, 32> path, slots;
@@ -888,6 +949,7 @@ class QuadVector {
 		return {old_rank, old, new_rank};
 	}
 	std::tuple<int, int, int> move_rank(int from, int to, int digit) {
+		leaf_scale = 0;
 		assert(0 <= from && from < n && 0 <= to && to < n && 0 <= digit && digit < 4);
 		if (uniform == digit) return {from, digit, to};
 		if (from == to) return set_rank(from, digit);
@@ -950,23 +1012,17 @@ class QuadVector {
 		int id = root, before = 0;
 		while (!(id & 1)) {
 			const auto& node = nodes[id >> 1];
-			int low = 0, high = node.count - 1;
-			while (low < high) {
-				int middle = (low + high) / 2;
-				if (k < node.sums[digit][middle + 1]) high = middle;
-				else low = middle + 1;
-			}
+			int low = locate(node.sums[digit].data(), node.count, k);
 			before += node.sizes[low], k -= node.sums[digit][low];
 			id = node.ids[low];
 		}
 		const auto& leaf = leaves[id >> 1];
 		int word_count = (leaf.length + 63) / 64;
 		if (word_count > 16) {
-			int low = 0, high = word_count;
-			while (low + 1 < high) {
-				int middle = (low + high) / 2;
-				if (leaf.prefix[middle][digit] <= k) low = middle;
-				else high = middle;
+			int low = 0;
+			for (int step = int(std::bit_floor(unsigned(word_count - 1))); step; step >>= 1) {
+				int next = std::min(low + step, word_count - 1);
+				low = leaf.prefix[next][digit] <= k ? next : low;
 			}
 			k -= leaf.prefix[low][digit];
 			Word word = ((digit & 1) ? leaf.low[low] : ~leaf.low[low]) & ((digit & 2) ? leaf.high[low] : ~leaf.high[low]);

@@ -134,6 +134,12 @@ void wide_integers(const std::vector<T> &values) {
 #endif
 
 int main() {
+	{
+		std::vector<long long> values(1024);
+		for (int i = 0; i < 1024; ++i) values[i] = (i % 4 - 2) * (1LL << 40);
+		assert(RangeLISQuery<true>(values).query(0, 1024) == 4);
+		assert(RangeLISQuery<false>(values).query(0, 1024) == 259);
+	}
 	exhaustive();
 	randomized();
 	large();

@@ -29,6 +29,14 @@ void check_modular(const std::vector<int>& values, int k) {
 }
 
 int main() {
+	{
+		std::vector<long long> values;
+		for (int i = 500; i >= -500; --i) values.push_back((i / 2) * (1LL << 43));
+		auto result = fixed_size_subset_sums(values, 1);
+		std::sort(values.begin(), values.end());
+		values.erase(std::unique(values.begin(), values.end()), values.end());
+		assert(result == values);
+	}
 	assert(fixed_size_subset_sums({}, 0) == std::vector<long long>{0});
 	assert(fixed_size_subset_sums({}, 1).empty());
 	assert(fixed_size_subset_sums({0, 0, 0}, 2).empty());

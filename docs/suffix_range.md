@@ -41,7 +41,7 @@ int main() {
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
 | `SuffixRangeIndex()` / `BasicSuffixRangeIndex<T>()` | 空の本文の索引を作る | $$O(1)$$ |
-| `SuffixRangeIndex(text)` / `BasicSuffixRangeIndex<T>(text)` | 本文の索引を作る | 文字列は $$O(n)$$、整数列は $$O(n\log n)$$ |
+| `SuffixRangeIndex(text)` / `BasicSuffixRangeIndex<T>(text)` | 本文の索引を作る | $$O(n)$$ |
 | `size()` / `text()` | 本文長 / 保存した本文の `string_view` または `span<const T>` | $$O(1)$$ |
 | `suffix_array()` | 空の接尾辞を含む接尾辞配列への const 参照 | $$O(1)$$ |
 | `empty_range()` | 空パターンの区間 | $$O(1)$$ |

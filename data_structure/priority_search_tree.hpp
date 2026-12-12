@@ -1,6 +1,7 @@
 #ifndef PRIORITY_SEARCH_TREE_HPP
 #define PRIORITY_SEARCH_TREE_HPP
 
+#include "../components/radix_sort.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -140,7 +141,9 @@ public:
 		order.resize(xs.size());
 		ranks.resize(xs.size());
 		std::iota(order.begin(), order.end(), 0);
-		std::sort(order.begin(), order.end(), [&](int a, int b) {
+		if constexpr (std::is_integral_v<X> && sizeof(X) <= 8)
+			radix_sort_detail::sort_by_key<11>(order, [&](int i) { return +xs[i]; });
+		else std::sort(order.begin(), order.end(), [&](int a, int b) {
 			if (xs[a] < xs[b]) return true;
 			if (xs[b] < xs[a]) return false;
 			return a < b;

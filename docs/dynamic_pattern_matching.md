@@ -73,8 +73,8 @@ int main() {
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
 | 既定構築 | 本文・パターンとも空の状態を作る | $$O(1)$$ |
-| `DynamicPatternMatching(text,pattern={})` / `BasicDynamicPatternMatching<T>(text,pattern={})` | 本文の索引と初期パターンを作る | 文字列 $$O(n+s)$$、整数列 $$O(n\log n+s\log\sigma)$$ |
-| `build(text,pattern={})` | 本文とパターンを作り直す | 文字列 $$O(n+s)$$、整数列 $$O(n\log n+s\log\sigma)$$ と旧記憶領域の解放 |
+| `DynamicPatternMatching(text,pattern={})` / `BasicDynamicPatternMatching<T>(text,pattern={})` | 本文の索引と初期パターンを作る | 文字列 $$O(n+s)$$、整数列 $$O(n+s\log\sigma)$$ |
+| `build(text,pattern={})` | 本文とパターンを作り直す | 文字列 $$O(n+s)$$、整数列 $$O(n+s\log\sigma)$$ と旧記憶領域の解放 |
 | `assign(pattern)` | パターンを渡した列に置き換える | † 文字列 $$O(s)$$、整数列 $$O(s\log\sigma)$$ |
 | `clear()` | パターンを空にする | $$O(1)$$ |
 | `size()` / `empty()` | パターン長 / パターンが空か | $$O(1)$$ |

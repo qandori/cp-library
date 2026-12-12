@@ -54,6 +54,14 @@ template <class Compare> void sets(Compare comp) {
 }
 
 int main() {
+	{
+		std::vector<long long> a;
+		for (int i = 0; i < 1000; ++i) a.push_back((i % 50 - 25) * (1LL << 40));
+		PersistentMultiset<long long, std::greater<>> tree;
+		auto root = tree.build(a);
+		std::sort(a.begin(), a.end(), std::greater<>{});
+		for (int i = 0; i < 1000; ++i) assert(tree.kth(root, i) == a[i]);
+	}
 	sets(std::less<int>{}); sets(std::greater<int>{});
 	PersistentMultiset<std::string> repeated;
 	auto r = repeated.insert(0, "x", std::numeric_limits<std::int64_t>::max());

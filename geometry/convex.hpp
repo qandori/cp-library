@@ -42,7 +42,10 @@ std::vector<int> convex_hull_indices(const std::vector<Point<T>> &points, bool k
 	}
 	std::vector<int> order(points.size());
 	std::iota(order.begin(), order.end(), 0);
-	std::sort(order.begin(), order.end(), [&](int a, int b) { return points[a] < points[b]; });
+	if constexpr (integer<T> && sizeof(T) <= 8) {
+		radix_sort_detail::sort_by_key<11>(order, [&](int i) { return points[i].y; });
+		radix_sort_detail::sort_by_key<11>(order, [&](int i) { return points[i].x; });
+	} else std::sort(order.begin(), order.end(), [&](int a, int b) { return points[a] < points[b]; });
 	order.erase(std::unique(order.begin(), order.end(), [&](int a, int b) { return points[a] == points[b]; }), order.end());
 	if (order.size() <= 2) return order;
 	if (keep_collinear && std::all_of(order.begin() + 2, order.end(), [&](int i) {
@@ -86,7 +89,10 @@ std::vector<Point<T>> convex_hull(std::vector<Point<T>> &&points, bool keep_coll
 			}
 		}
 	}
-	std::sort(points.begin(), points.end());
+	if constexpr (integer<T> && sizeof(T) <= 8) {
+		radix_sort_detail::sort_by_key<11>(points, [](const auto &p) { return p.y; });
+		radix_sort_detail::sort_by_key<11>(points, [](const auto &p) { return p.x; });
+	} else std::sort(points.begin(), points.end());
 	points.erase(std::unique(points.begin(), points.end()), points.end());
 	if (points.size() <= 2 || (keep_collinear && std::all_of(points.begin() + 2, points.end(), [&](auto p) {
 		return !orientation(points[0], points[1], p, eps);

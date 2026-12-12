@@ -1,6 +1,7 @@
 #ifndef PERMUTATION_RANK_HPP
 #define PERMUTATION_RANK_HPP
 
+#include "../components/radix_sort.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -167,13 +168,20 @@ namespace permutation_order_detail {
 template <class Range>
 concept Sequence = std::ranges::random_access_range<const Range> && std::ranges::sized_range<const Range>;
 
+template <class Range>
+constexpr bool integer_labels = std::is_integral_v<std::ranges::range_value_t<const Range>> &&
+	sizeof(std::ranges::range_value_t<const Range>) <= 8 &&
+	std::is_same_v<std::remove_cvref_t<std::ranges::range_reference_t<const Range>>, std::ranges::range_value_t<const Range>>;
+
 template <Sequence Range>
 std::vector<int> alphabet_order(const Range &alphabet) {
 	if (std::ranges::size(alphabet) > std::size_t(std::numeric_limits<int>::max())) throw std::length_error("permutation alphabet");
 	std::vector<int> order(std::ranges::size(alphabet));
 	std::iota(order.begin(), order.end(), 0);
 	auto first = std::ranges::begin(alphabet);
-	std::sort(order.begin(), order.end(), [&](int a, int b) { return std::less<>{}(first[a], first[b]); });
+	if constexpr (integer_labels<Range>)
+		radix_sort_detail::sort_by_key<11>(order, [&](int i) { return +first[i]; });
+	else std::sort(order.begin(), order.end(), [&](int a, int b) { return std::less<>{}(first[a], first[b]); });
 	for (std::size_t i = 1; i < order.size(); ++i)
 		if (!std::less<>{}(first[order[i - 1]], first[order[i]])) throw std::invalid_argument("permutation alphabet");
 	return order;
@@ -189,7 +197,13 @@ Rank permutation_rank(const Permutation &permutation, const Alphabet &alphabet) 
 	auto symbols = std::ranges::begin(alphabet);
 	auto first = std::ranges::begin(permutation);
 	std::vector<int> indices(order.size());
-	for (std::size_t i = 0; i < order.size(); ++i) {
+	if constexpr (permutation_order_detail::integer_labels<Permutation> && permutation_order_detail::integer_labels<Alphabet>) {
+		auto positions = permutation_order_detail::alphabet_order(permutation);
+		for (std::size_t i = 0; i < order.size(); ++i) {
+			if (first[positions[i]] != symbols[order[i]]) throw std::invalid_argument("permutation_rank");
+			indices[positions[i]] = order[i];
+		}
+	} else for (std::size_t i = 0; i < order.size(); ++i) {
 		auto it = std::lower_bound(order.begin(), order.end(), first[i], [&](int id, const auto &value) { return std::less<>{}(symbols[id], value); });
 		if (it == order.end() || std::less<>{}(first[i], symbols[*it])) throw std::invalid_argument("permutation_rank");
 		indices[i] = *it;

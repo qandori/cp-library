@@ -1,6 +1,7 @@
 #ifndef FIXED_SIZE_SUBSET_SUM_HPP
 #define FIXED_SIZE_SUBSET_SUM_HPP
 
+#include "../components/radix_sort.hpp"
 #include "../components/fixed_size_subset_sum.hpp"
 #include <limits>
 #include <numeric>
@@ -8,7 +9,7 @@
 inline std::vector<long long> fixed_size_subset_sums(std::vector<int> values, int k) {
 	assert(k >= 0 && values.size() <= std::size_t(std::numeric_limits<int>::max()));
 	if (!k) return {0};
-	std::sort(values.begin(), values.end());
+	radix_sort_detail::sort_by_key<11>(values, [](int x) { return x; });
 	values.erase(std::unique(values.begin(), values.end()), values.end());
 	int count = int(values.size());
 	if (k > count) return {};
@@ -84,7 +85,9 @@ template <fixed_size_subset_sum_detail::IntegralValue T, class Allocator>
 std::vector<long long> fixed_size_subset_sums(std::vector<T, Allocator> values, int k) {
 	assert(k >= 0 && values.size() <= std::size_t(std::numeric_limits<int>::max()));
 	if (!k) return {0};
-	std::sort(values.begin(), values.end());
+	if constexpr (std::is_same_v<Allocator, std::allocator<T>>)
+		radix_sort_detail::sort_by_key<11>(values, [](T x) { return x; });
+	else return fixed_size_subset_sums(std::vector<T>(values.begin(), values.end()), k);
 	values.erase(std::unique(values.begin(), values.end()), values.end());
 	if (std::size_t(k) > values.size()) return {};
 	return fixed_size_subset_sum_detail::wide_sums(values, k);

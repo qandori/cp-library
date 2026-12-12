@@ -58,10 +58,10 @@ c.insert((std::numeric_limits<int256_t>::lowest)(),
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
 | `IntervalSet()` | 空集合を作成 | $$O(1)$$ |
-| `IntervalSet(intervals)` | `vector<pair<T,T>>` または初期化子リストの区間の和集合で初期化 | $$O(m\log m)$$。入力が辞書順なら $$O(m)$$ |
+| `IntervalSet(intervals)` | `vector<pair<T,T>>` または初期化子リストの区間の和集合で初期化 | $$O(m\log m)$$。64 bit 以下の標準整数型または辞書順の入力なら $$O(m)$$ |
 | `IntervalSet(s)` / `s = t` | コピー。区間も複製 | $$O(n)$$ |
 | `IntervalSet(std::move(s))` / `s = std::move(t)` | 移動。移動元は空集合になる | 構築: $$O(1)$$、代入: 移動先の区間数に比例 |
-| `assign(intervals)` | `vector<pair<T,T>>` の区間の和集合で置き換え。未ソート・重複・隣接を許す | $$O(m\log m+n)$$。入力が辞書順なら $$O(m+n)$$ |
+| `assign(intervals)` | `vector<pair<T,T>>` の区間の和集合で置き換え。未ソート・重複・隣接を許す | $$O(m\log m+n)$$。64 bit 以下の標準整数型または辞書順の入力なら $$O(m+n)$$ |
 | `insert(l,r)` / `insert(x)` | 区間／1 要素を追加。新しく増えた要素数を返す | 区間: $$O(\log n+k)$$、単点: $$O(\log n)$$ |
 | `erase(l,r)` / `erase(x)` | 区間／1 要素を削除。実際に減った要素数を返す | 区間: $$O(\log n+k)$$、単点: $$O(\log n)$$ |
 | `contains(x)` | 要素が含まれるか | $$O(\log n)$$ |
@@ -85,6 +85,6 @@ c.insert((std::numeric_limits<int256_t>::lowest)(),
 
 `coordinate_type` は `T`、`size_type` は `Size`、`interval_type` は `std::pair<T,T>` です。`insert`・`erase`・`count`・`size` は `size_type` を返します。`const_iterator`・`const_reverse_iterator` の参照先は左端・右端の組です。更新時に結合・分割・削除・左端の変更を受けた区間のイテレータは使い直してください。
 
-区間の `insert`・`erase` は $$O(\log n+k)$$、単点更新・`count`・`contains`・`intersects`・`find`・`lower_bound`・`next`・`prev`・`mex` は最悪 $$O(\log n)$$ です。区間列からの構築は $$O(m\log m)$$、入力が `(左端, 右端)` の辞書順なら $$O(m)$$ で、`assign` では古い区間の削除に $$O(n)$$ が加わります。コピー・`clear` は $$O(n)$$ です。移動代入は移動先にあった区間数に比例します。それ以外の操作は $$O(1)$$、保持空間は $$O(n)$$、構築・`assign` 中は入力を含めて $$O(m+n)$$ です。`count`・`contains` の追加空間は $$O(1)$$、単点・区間更新の追加空間は $$O(\log n)$$ です。
+区間の `insert`・`erase` は $$O(\log n+k)$$、単点更新・`count`・`contains`・`intersects`・`find`・`lower_bound`・`next`・`prev`・`mex` は最悪 $$O(\log n)$$ です。区間列からの構築は $$O(m\log m)$$、`T` が 64 bit 以下の標準整数型、または入力が `(左端, 右端)` の辞書順なら $$O(m)$$ で、`assign` では古い区間の削除に $$O(n)$$ が加わります。コピー・`clear` は $$O(n)$$ です。移動代入は移動先にあった区間数に比例します。それ以外の操作は $$O(1)$$、保持空間は $$O(n)$$、構築・`assign` 中は入力を含めて $$O(m+n)$$ です。`count`・`contains` の追加空間は $$O(1)$$、単点・区間更新の追加空間は $$O(\log n)$$ です。
 
 上記は整数の比較・演算・コピー・交換を $$O(1)$$ とした計算量です。多倍長整数では、使用する型と桁数に応じたコストが加わります。`size()` も要素数を値で返すため、多倍長整数ではそのコピーが発生します。

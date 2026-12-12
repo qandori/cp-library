@@ -206,6 +206,16 @@ int main() {
 	}
 	for (const auto &s : words) for (const auto &t : words) common_substrings(s, t);
 	std::mt19937_64 random(7910711);
+	{
+		std::vector<std::int64_t> a(600);
+		for (auto &v : a) v = (std::int64_t(random() % 17) - 8) * (1LL << 53);
+		a[0] = INT64_MIN;
+		a[1] = INT64_MAX;
+		auto sa = suffix_array(a);
+		for (int i = 1; i < int(a.size()); ++i)
+			assert(std::lexicographical_compare(a.begin() + sa[i - 1], a.end(), a.begin() + sa[i], a.end()));
+		common_substrings(a, slice(a, 100, 460));
+	}
 	for (int trial = 0; trial < 100; ++trial) {
 		std::vector<std::uint64_t> s(random() % 35), t(random() % 35);
 		for (auto &c : s) c = trial % 2 ? random() : (random() % 4) * (std::uint64_t(1) << 62);

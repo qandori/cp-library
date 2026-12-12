@@ -26,6 +26,17 @@ void check_pairs(const std::vector<IPoint> &p) {
 }
 
 int main() {
+	{
+		constexpr long long a = 1LL << 45;
+		std::vector<IPoint> points;
+		for (int i = 0; i < 100; ++i)
+			for (auto x : {a, -a}) for (auto y : {a, -a}) points.emplace_back(x, y);
+		const std::vector<IPoint> expected{{-a, -a}, {a, -a}, {a, a}, {-a, a}};
+		assert(convex_hull(points) == expected);
+		std::vector<IPoint> hull;
+		for (int i : convex_hull_indices(points)) hull.push_back(points[i]);
+		assert(hull == expected);
+	}
 	std::vector<IPoint> empty;
 	assert(convex_hull(empty).empty() && convex_hull_indices(empty).empty());
 	assert(!convex_diameter(empty) && diameter_squared(empty) == 0);

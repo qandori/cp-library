@@ -96,6 +96,17 @@ void labels() {
 }
 
 int main() {
+	{
+		std::vector<long long> labels(1000);
+		for (int i = 0; i < 1000; ++i) labels[i] = ((i * 37) % 1000 - 500) * (1LL << 42);
+		auto p = labels;
+		std::swap(p[998], p[999]);
+		assert(permutation_rank(p, labels) == 1);
+		assert(permutation_unrank(labels, 1) == p);
+		p[0] = p[1];
+		try { permutation_rank(p, labels); assert(false); }
+		catch (const std::invalid_argument &) {}
+	}
 	labels();
 	using namespace boost::multiprecision;
 	bounded_ranks<1, unsigned_magnitude, checked>();

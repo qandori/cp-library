@@ -1,6 +1,7 @@
 #ifndef PERSISTENT_MULTISET_HPP
 #define PERSISTENT_MULTISET_HPP
 
+#include "../components/radix_sort.hpp"
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
@@ -93,7 +94,13 @@ class PersistentMultiset {
 	root_type initial_root() const { return 0; }
 	root_type build(std::vector<T> values) {
 		assert(values.size() <= static_cast<std::size_t>(std::numeric_limits<std::int64_t>::max()));
-		std::sort(values.begin(), values.end(), comp);
+		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool> && sizeof(T) <= 8 &&
+			(std::is_same_v<Compare, std::less<T>> || std::is_same_v<Compare, std::less<>> ||
+			 std::is_same_v<Compare, std::greater<T>> || std::is_same_v<Compare, std::greater<>>)) {
+			radix_sort_detail::sort_by_key<11>(values, [](T x) { return x; });
+			if constexpr (std::is_same_v<Compare, std::greater<T>> || std::is_same_v<Compare, std::greater<>>)
+				std::reverse(values.begin(), values.end());
+		} else std::sort(values.begin(), values.end(), comp);
 		std::vector<std::pair<T, std::int64_t>> distinct;
 		for (const T &value : values) {
 			if (distinct.empty() || comp(distinct.back().first, value)) distinct.emplace_back(value, 1);

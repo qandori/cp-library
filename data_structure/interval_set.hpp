@@ -1,6 +1,7 @@
 #ifndef INTERVAL_SET_HPP
 #define INTERVAL_SET_HPP
 
+#include "../components/radix_sort.hpp"
 #include "../components/interval_tree.hpp"
 #include <algorithm>
 #include <cassert>
@@ -38,7 +39,8 @@ public:
 	IntervalSet &operator=(IntervalSet other) noexcept(std::is_nothrow_swappable_v<Size>) { swap(other); return *this; }
 
 	void assign(std::vector<interval_type> intervals) {
-		if (!std::is_sorted(intervals.begin(), intervals.end())) std::sort(intervals.begin(), intervals.end());
+		if (!std::is_sorted(intervals.begin(), intervals.end()))
+			radix_sort_detail::sort_by_key<11>(intervals, [](const auto &p) -> const T& { return p.first; });
 		auto out = intervals.begin();
 		for (auto it = intervals.begin(); it != intervals.end(); ++it) {
 			const auto &[l, r] = *it;

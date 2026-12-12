@@ -1,6 +1,7 @@
 #ifndef RANGE_LIS_QUERY_HPP
 #define RANGE_LIS_QUERY_HPP
 
+#include "../components/radix_sort.hpp"
 #include "../components/quad_bit_vector.hpp"
 #include "../components/range_lis.hpp"
 #include <algorithm>
@@ -41,7 +42,12 @@ std::vector<int> permutation(const Range &values, Compare compare) {
 		if (direct) return result;
 	}
 	std::iota(order.begin(), order.end(), 0);
-	std::sort(order.begin(), order.end(), [&](int a, int b) {
+	using T = std::ranges::range_value_t<Range>;
+	if constexpr (std::is_integral_v<T> && sizeof(T) <= 8 && std::is_same_v<Compare, std::less<>> &&
+		std::is_same_v<std::remove_cvref_t<decltype(first[0])>, T>) {
+		if constexpr (Strict) std::reverse(order.begin(), order.end());
+		radix_sort_detail::sort_by_key<11>(order, [&](int i) { return +first[i]; });
+	} else std::sort(order.begin(), order.end(), [&](int a, int b) {
 		if (compare(first[a], first[b])) return true;
 		if (compare(first[b], first[a])) return false;
 		if constexpr (Strict) return a > b;

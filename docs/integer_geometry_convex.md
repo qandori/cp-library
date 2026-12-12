@@ -28,12 +28,12 @@ int main() {
 
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
-| `convex_hull_indices(points,keep_collinear = false)` | 凸包上の点の元の添字を `vector<int>` で返す | $$O(n\log n)$$ |
-| `convex_hull(points,keep_collinear = false)` | 凸包の頂点列を返す | $$O(n\log n)$$ |
+| `convex_hull_indices(points,keep_collinear = false)` | 凸包上の点の元の添字を `vector<int>` で返す | $$O(n)$$ |
+| `convex_hull(points,keep_collinear = false)` | 凸包の頂点列を返す | $$O(n)$$ |
 | `convex_contains(convex,p)` | 凸多角形に対する点の位置を `Location` で返す | $$O(\log h)$$ |
 | `convex_diameter(convex)` | 最遠頂点対を `optional<PointPair<T>>` で返す。添字は入力の凸多角形内 | $$O(h)$$ |
 | `diameter_squared(convex)` | 凸多角形の直径二乗を `Wide` で返す。空・単点は0 | $$O(h)$$ |
-| `furthest_pair(points)` | 一般の点群の最遠点対を `optional<PointPair<T>>` で返す | $$O(n\log n)$$ |
+| `furthest_pair(points)` | 一般の点群の最遠点対を `optional<PointPair<T>>` で返す | $$O(n)$$ |
 | `closest_pair(points)` | 一般の点群の最近点対を `optional<PointPair<T>>` で返す | $$O(n\log n)$$ |
 | `minkowski_sum(a,b)` | 2つの凸多角形の Minkowski 和を頂点列で返す | $$O(n+m)$$ |
 | `PointPair<T>::first`, `.second` | 点対の0始まりの添字 `int` | $$O(1)$$ |

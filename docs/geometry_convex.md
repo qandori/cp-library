@@ -28,12 +28,12 @@ auto sum = minkowski_sum(hull, std::vector<IPoint>{ {0, 0}, {1, 0} });
 
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
-| `convex_hull_indices(points,keep_collinear = false,eps = epsilon)` | 凸包上の点の元の添字を `vector<int>` で返す。同じ座標が複数あれば、そのうちの1点を使う | $$O(n\log n)$$ |
-| `convex_hull(points,keep_collinear = false,eps = epsilon)` | 凸包の頂点列を返す | $$O(n\log n)$$ |
+| `convex_hull_indices(points,keep_collinear = false,eps = epsilon)` | 凸包上の点の元の添字を `vector<int>` で返す。同じ座標が複数あれば、そのうちの1点を使う | 64 bit 以下の標準整数座標なら $$O(n)$$、その他は $$O(n\log n)$$ |
+| `convex_hull(points,keep_collinear = false,eps = epsilon)` | 凸包の頂点列を返す | 64 bit 以下の標準整数座標なら $$O(n)$$、その他は $$O(n\log n)$$ |
 | `convex_contains(convex,p,eps = epsilon)` | 辺上の中間点を除いた反時計回りの凸多角形の頂点列に対する `Location::outside`・`boundary`・`inside` | $$O(\log h)$$ |
 | `convex_diameter(convex,eps = epsilon)` | 辺上の中間点を除いた反時計回りの凸多角形の頂点列の最遠頂点対を `optional<PointPair<T>>` で返す。添字は渡した頂点列内 | $$O(h)$$ |
 | `diameter_squared(convex,eps = epsilon)` | 同じ凸多角形の直径の2乗を `wide_t<T>` で返す。空・単点は0 | $$O(h)$$ |
-| `furthest_pair(points,eps = epsilon)` | 一般の点群の最遠点対。添字は元の点群内 | $$O(n\log n)$$ |
+| `furthest_pair(points,eps = epsilon)` | 一般の点群の最遠点対。添字は元の点群内 | 64 bit 以下の標準整数座標なら $$O(n)$$、その他は $$O(n\log n)$$ |
 | `closest_pair(points)` | 一般の点群の最近点対。添字は元の点群内。重複点があれば距離0の異なる添字を返す | $$O(n\log n)$$ |
 | `minkowski_sum(a,b)` | 2つの凸多角形の Minkowski 和の頂点列を返す | $$O(n+m)$$ |
 | `PointPair<T>::first / second` | 点対の添字 `int`。同距離の候補が複数あれば任意の1組 | $$O(1)$$ |
@@ -62,6 +62,6 @@ Minkowski 和は、`a` の各点と `b` の各点を足して得られる点群�
 座標は有限値とし、実数演算の途中の値も有限に収めてください。
 
 点群の大きさを $$n$$、凸多角形の頂点数を $$h$$ とします。
-凸包・一般の最近点対・最遠点対は $$O(n\log n)$$ 時間・$$O(n)$$ 追加空間、凸多角形の内外判定は $$O(\log h)$$ 時間・$$O(1)$$ 追加空間、直径は $$O(h)$$ 時間・$$O(1)$$ 追加空間です。
+凸包と一般の最遠点対は、64 bit 以下の標準整数座標なら $$O(n)$$ 時間、その他は $$O(n\log n)$$ 時間です。一般の最近点対は $$O(n\log n)$$ 時間です。いずれも $$O(n)$$ 追加空間を使います。凸多角形の内外判定は $$O(\log h)$$ 時間・$$O(1)$$ 追加空間、直径は $$O(h)$$ 時間・$$O(1)$$ 追加空間です。
 Minkowski 和は入力の大きさを $$n,m$$ として $$O(n+m)$$ 時間・空間です。空・単点の判定は $$O(1)$$ 時間です。
 これらの計算量は座標の四則演算・比較を1回として数えます。任意精度の型では、さらに各数値のビット長による演算・保存のコストがかかります。

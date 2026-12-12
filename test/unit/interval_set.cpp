@@ -107,6 +107,16 @@ void randomized() {
 }
 
 int main() {
+	{
+		std::vector<std::pair<long long, long long>> intervals;
+		for (int i = 200; i >= -200; --i) {
+			long long x = i * (1LL << 35);
+			intervals.emplace_back(x, x + 2);
+			intervals.emplace_back(x, x + 5);
+		}
+		IntervalSet<long long> s(intervals);
+		assert(s.interval_count() == 401 && s.size() == 401 * 5);
+	}
 	boundaries<std::int8_t>(); boundaries<std::uint8_t>();
 	boundaries<int>(); boundaries<std::uint32_t>();
 	boundaries<std::int64_t>(); boundaries<std::uint64_t>();

@@ -1,6 +1,7 @@
 #ifndef STRING_SUFFIX_ARRAY_HPP
 #define STRING_SUFFIX_ARRAY_HPP
 
+#include "../components/radix_sort.hpp"
 #include "../components/suffix_array.hpp"
 #include <span>
 #include <type_traits>
@@ -17,7 +18,7 @@ std::vector<int> ordered(const Sequence &s) {
 	}
 	std::vector<int> order(s.size()), ranks(s.size());
 	std::iota(order.begin(), order.end(), 0);
-	std::sort(order.begin(), order.end(), [&](int a, int b) { return s[a] < s[b]; });
+	radix_sort_detail::sort_by_key<11>(order, [&](int i) -> decltype(auto) { return s[i]; });
 	int rank = 0;
 	for (std::size_t i = 0; i < order.size(); ++i) {
 		if (i && s[order[i - 1]] < s[order[i]]) ++rank;
@@ -34,19 +35,16 @@ std::vector<int> suffix_array(const std::vector<T, Allocator> &s) { return suffi
 template <class T, std::size_t Extent>
 std::vector<int> suffix_array(std::span<T, Extent> s) { return suffix_array_detail::ordered(s); }
 
-inline std::vector<int> suffix_array(const std::vector<int> &s, int upper) {
-	assert(upper >= 0 && s.size() <= std::size_t(std::numeric_limits<int>::max()));
-	for ([[maybe_unused]] int x : s) assert(0 <= x && x <= upper);
-	if (upper > std::numeric_limits<int>::max() - 2) return suffix_array(s);
-	return suffix_array_detail::induced_sort(s, upper);
-}
-
 template <class T, std::size_t Extent> requires std::is_same_v<std::remove_const_t<T>, int>
 std::vector<int> suffix_array(std::span<T, Extent> s, int upper) {
 	assert(upper >= 0 && s.size() <= std::size_t(std::numeric_limits<int>::max()));
 	for ([[maybe_unused]] int x : s) assert(0 <= x && x <= upper);
-	if (upper > std::numeric_limits<int>::max() - 2) return suffix_array(s);
+	if (upper > std::numeric_limits<int>::max() - 2 || std::size_t(upper) > s.size()) return suffix_array(s);
 	return suffix_array_detail::induced_sort(s, upper);
+}
+
+inline std::vector<int> suffix_array(const std::vector<int> &s, int upper) {
+	return suffix_array(std::span<const int>(s), upper);
 }
 
 template <class Allocator>

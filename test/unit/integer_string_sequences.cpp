@@ -123,6 +123,12 @@ void width() {
 }
 
 void bounded_alphabet() {
+	std::vector<int> sparse(512);
+	for (int i = 0; i < 512; ++i) sparse[i] = (i % 7) * 100000000;
+	sparse[0] = std::numeric_limits<int>::max() - 2;
+	auto sorted = oracle(sparse, std::vector<Run>{});
+	assert(suffix_array(sparse, sparse[0]) == sorted.sa);
+	assert(suffix_array(std::span(sparse), sparse[0]) == sorted.sa);
 	std::vector<int> values{1024, 0, 1024, 1, 0, 1024, 1};
 	auto expected = oracle(values);
 	assert(suffix_array(values, 1024) == expected.sa);

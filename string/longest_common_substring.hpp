@@ -1,6 +1,7 @@
 #ifndef LONGEST_COMMON_SUBSTRING_HPP
 #define LONGEST_COMMON_SUBSTRING_HPP
 
+#include "../components/radix_sort.hpp"
 #include "../components/sequence_compare.hpp"
 #include "../components/suffix_array.hpp"
 #include "../components/substring_seed.hpp"
@@ -70,7 +71,7 @@ LongestCommonSubstringResult longest_common_substring(std::span<S, FirstExtent> 
 	std::vector<int> order(n + m), joined(n + m + 1);
 	std::iota(order.begin(), order.end(), 0);
 	auto symbol = [&](int p) -> Symbol { return p < n ? s[p] : t[p - n]; };
-	std::sort(order.begin(), order.end(), [&](int p, int q) { return symbol(p) < symbol(q); });
+	radix_sort_detail::sort_by_key<11>(order, symbol);
 	int code = 1;
 	for (int i = 0; i < n + m; ++i) {
 		if (i && symbol(order[i - 1]) != symbol(order[i])) ++code;

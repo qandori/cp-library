@@ -31,8 +31,8 @@ active.insert(1, 8); // ID 1 の点 (4, 8) を挿入
 | 操作 | 内容・返り値 | 計算量 |
 | --- | --- | --- |
 | `PrioritySearchTree<X=int64_t,Y=X>()` | 登録点のない構造を作る | $$O(1)$$ |
-| `PrioritySearchTree(points)` / `build(points)` | `vector<pair<X,Y>>` を登録し、全点を有効にする | $$O(n\log n)$$ |
-| `PrioritySearchTree(coordinates)` / `build_coordinates(coordinates)` | `vector<X>` を登録し、全点を無効にする | $$O(n\log n)$$ |
+| `PrioritySearchTree(points)` / `build(points)` | `vector<pair<X,Y>>` を登録し、全点を有効にする | `X` が 64 bit 以下の標準整数型なら $$O(n)$$、その他は $$O(n\log n)$$ |
+| `PrioritySearchTree(coordinates)` / `build_coordinates(coordinates)` | `vector<X>` を登録し、全点を無効にする | `X` が 64 bit 以下の標準整数型なら $$O(n)$$、その他は $$O(n\log n)$$ |
 | `point_count()` / `size()` / `empty()` | 登録点数 / 有効な点数 / 有効な点がないか | $$O(1)$$ |
 | `x(id)` / `get(id)` / `contains(id)` | x 座標 / `optional<Y>` / 有効かどうか | $$O(1)$$ |
 | `insert(id,y)` | 無効な ID に点を挿入し `true` を返す。既に有効なら変更せず `false` | $$O(\log n)$$ |
@@ -48,6 +48,6 @@ active.insert(1, 8); // ID 1 の点 (4, 8) を挿入
 
 ID の引数は `0 <= id < point_count()` とします。`x` と `get` は読み取り専用の参照を返します。ただし `X=bool` の `x` は値を返します。`X`・`Y` にはコピーと `<` による大小比較が必要です。大小比較では `a < a` を `false` とし、`a < b` かつ `b < c` なら `a < c` とします。どちら向きの `<` も `false` のときは同値とみなし、`a` と `b`、`b` と `c` が同値なら `a` と `c` も同値になるようにします。デフォルト構築や無限大の値は不要です。浮動小数点型では NaN を渡さないでください。登録点数は `INT_MAX` 以下とします。
 
-保持空間は $$O(n)$$ です。`enumerate`・`min_y` の追加空間は $$O(\log n)$$、`report` は返り値を含め $$O(\log n+k)$$ です。比較・コピーとコールバックを定数時間とします。空の構造への問い合わせも利用できます。
+構築の追加空間と保持空間は $$O(n)$$ です。`enumerate`・`min_y` の追加空間は $$O(\log n)$$、`report` は返り値を含め $$O(\log n+k)$$ です。比較・コピーとコールバックを定数時間とします。空の構造への問い合わせも利用できます。
 
 参考: [McCreight, Priority Search Trees](https://epubs.siam.org/doi/10.1137/0214021)。

@@ -161,7 +161,56 @@ void check_carry_blocks() {
 	}
 }
 
+void check_division_boundaries() {
+	using namespace bigint_detail;
+	std::mt19937_64 random(83249);
+	for (int n : {5, 15, 16, 17, 23, 24, 129, 513}) {
+		Magnitude a(n, base - 1);
+		for (int trial = 0; trial < 8; ++trial) {
+			auto x = magnitude_value(a);
+			for (Word b : {1u, 2u, 3u, 10u, 1u << 29, base - 1, Word(random() % (base - 1) + 1)}) {
+				auto q = a;
+				auto r = divide_word(q, b);
+				assert(r == x % b && magnitude_value(q) == x / b);
+				assert(remainder_word(a, b) == r);
+				BigInt value(Oracle(-x).str());
+				equal(value % -int(b), -(x % b));
+				equal(value %= int(b), -(x % b));
+			}
+			for (auto &digit : a) digit = random() % base;
+			a.back() |= 1;
+		}
+	}
+	for (int n : {128, 129, 130, 255, 256, 257, 511, 512, 513, 1024}) {
+		Magnitude a(n);
+		Oracle power = 1;
+		for (int i = 0; i < n; ++i) power *= base;
+		for (int kind = 0; kind < 4; ++kind) {
+			if (kind == 0) a.back() = base / 2;
+			if (kind == 1) a.front() = 1;
+			if (kind == 2) std::fill(a.begin(), a.end(), base - 1);
+			if (kind == 3) {
+				for (auto &digit : a) digit = random() % base;
+				a.back() = base / 2;
+			}
+			auto x = magnitude_value(a);
+			Oracle expected = power * power / x;
+			assert(magnitude_value(reciprocal(a)) == expected);
+			auto lower = magnitude_value(reciprocal_lower_bound(a));
+			assert(lower <= expected && lower + 1 >= expected);
+			if (n < 512) continue;
+			for (int delta : {-1, 0, 1}) {
+				Oracle y = (power * power - 1) * x + delta;
+				auto [q, r] = divmod(BigInt(y.str()), BigInt(x.str()));
+				equal(q, y / x);
+				equal(r, y % x);
+			}
+		}
+	}
+}
+
 int main() {
+	check_division_boundaries();
 	check_carry_blocks();
 #if defined(__x86_64__) || defined(__i386__)
 	if (__builtin_cpu_supports("avx512dq")) {

@@ -284,7 +284,7 @@ public:
 	BigInt &operator-=(const BigInt &other) { return add(other, -1); }
 	BigInt &operator*=(const BigInt &other) { return *this = *this * other; }
 	BigInt &operator/=(const BigInt &other) { return *this = divmod(*this, other).first; }
-	BigInt &operator%=(const BigInt &other) { return *this = divmod(*this, other).second; }
+	BigInt &operator%=(const BigInt &other) { return *this = *this % other; }
 	BigInt &operator++() { return step(1); }
 	BigInt &operator--() { return step(-1); }
 	BigInt operator++(int) { BigInt old(*this); ++*this; return old; }
@@ -311,7 +311,12 @@ public:
 		return BigInt(bigint_detail::multiply(a.digits_, b.digits_), a.sign_ * b.sign_);
 	}
 	[[nodiscard]] friend BigInt operator/(const BigInt &a, const BigInt &b) { return divmod(a, b).first; }
-	[[nodiscard]] friend BigInt operator%(const BigInt &a, const BigInt &b) { return divmod(a, b).second; }
+	[[nodiscard]] friend BigInt operator%(const BigInt &a, const BigInt &b) {
+		if (!a.compact() && b.compact() && b.compact_ && b.compact_ < base) {
+			return BigInt(bigint_detail::remainder_word(a.digits_, Word(b.compact_)), a.sign_);
+		}
+		return divmod(a, b).second;
+	}
 	[[nodiscard]] friend std::pair<BigInt, BigInt> divmod(const BigInt &a, const BigInt &b) {
 		if (!b) throw std::domain_error("BigInt division by zero");
 		if (a.compact()) {
@@ -322,6 +327,11 @@ public:
 				return {BigInt(Wide(x / y), a.sign_ * b.sign_), BigInt(Wide(x % y), a.sign_)};
 			}
 			return {BigInt(a.compact_ / b.compact_, a.sign_ * b.sign_), BigInt(a.compact_ % b.compact_, a.sign_)};
+		}
+		if (b.compact() && b.compact_ < base) {
+			auto quotient = a.digits_;
+			auto remainder = bigint_detail::divide_word(quotient, Word(b.compact_));
+			return {BigInt(std::move(quotient), a.sign_ * b.sign_), BigInt(remainder, a.sign_)};
 		}
 		Magnitude b_buffer;
 		auto [quotient, remainder] = bigint_detail::divide(a.digits_, b.magnitude(b_buffer));

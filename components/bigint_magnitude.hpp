@@ -36,25 +36,49 @@ inline Magnitude multiply_word(const Magnitude &a, Word b) {
 	assert(b < base);
 	if (!b || a.empty()) return {};
 	if (b == 1) return a;
-	Magnitude result(a.size());
+	Magnitude result(a.size() + 1);
 	std::uint64_t carry = 0;
 	for (std::size_t i = 0; i < a.size(); ++i) {
 		std::uint64_t value = std::uint64_t(a[i]) * b + carry;
 		result[i] = Word(value % base);
 		carry = value / base;
 	}
-	if (carry) result.push_back(Word(carry));
+	result.back() = Word(carry);
+	trim(result);
 	return result;
+}
+
+inline Word remainder_word(const Magnitude &v, Word divisor) {
+	assert(divisor && divisor < base);
+	if (divisor == 1) return 0;
+	std::size_t i = v.size();
+	std::uint64_t r = 0;
+	if (i >= 16) {
+		static_assert(9ULL * base * base <= UINT64_MAX);
+		std::uint64_t powers[9]{1};
+		for (int j = 1; j <= 8; ++j) powers[j] = powers[j - 1] * base % divisor;
+		while (i >= 8) {
+			i -= 8;
+			std::uint64_t sum = r * powers[8];
+			for (int j = 0; j < 8; ++j) sum += v[i + j] * powers[j];
+			r = sum % divisor;
+		}
+	}
+	while (i) r = (r * base + v[--i]) % divisor;
+	return Word(r);
 }
 
 inline Word divide_word(Magnitude &a, Word b) {
 	assert(b && b < base);
 	if (b == 1) { trim(a); return 0; }
+	const std::uint64_t inverse = UINT64_MAX / b;
 	std::uint64_t remainder = 0;
 	for (std::size_t i = a.size(); i--;) {
 		std::uint64_t value = remainder * base + a[i];
-		a[i] = Word(value / b);
-		remainder = value % b;
+		Word q = Word((__uint128_t(value) * inverse) >> 64);
+		Word r = Word(value) - q * b;
+		a[i] = q + (r >= b);
+		remainder = r >= b ? r - b : r;
 	}
 	trim(a);
 	return Word(remainder);
@@ -224,7 +248,7 @@ Magnitude multiply_schoolbook(std::span<const Word> a, std::span<const Word> b) 
 inline Magnitude multiply_packed(const Magnitude &a, const Magnitude &b) {
 	using DoubleWord = std::uint64_t;
 	constexpr DoubleWord double_base = DoubleWord(base) * base;
-	static_assert(~__uint128_t(0) / double_base / double_base >= 64);
+	static_assert(~__uint128_t(0) / double_base / double_base >= 128);
 	auto pack = [](const Magnitude &words) {
 		SmallVector<DoubleWord, 64> packed;
 		packed.resize_for_overwrite((words.size() + 1) / 2);
@@ -271,7 +295,7 @@ inline Magnitude multiply(const Magnitude &a, const Magnitude &b) {
 		static_assert(__uint128_t(16) * base * base < UINT64_MAX);
 		return multiply_schoolbook<std::uint64_t>(a, b);
 	}
-	if (std::min(a.size(), b.size()) <= 128) return multiply_packed(a, b);
+	if (std::min(a.size(), b.size()) <= 128 || std::max(a.size(), b.size()) <= 256) return multiply_packed(a, b);
 	constexpr std::size_t limit = std::size_t(1) << 24;
 	if (a.size() > limit || b.size() > limit - a.size() + 1) throw std::length_error("BigInt multiplication length");
 	constexpr Word p = 167772161, q = 469762049, r = 754974721;
@@ -381,25 +405,33 @@ inline std::pair<Magnitude, Magnitude> divide_schoolbook(const Magnitude &a, con
 	return {std::move(quotient), std::move(u)};
 }
 
-inline Magnitude reciprocal(const Magnitude &a) {
+inline constexpr std::size_t reciprocal_threshold = 128;
+
+inline Magnitude reciprocal_lower_bound(const Magnitude &a) {
 	assert(!a.empty() && a.back() >= base / 2);
 	std::size_t n = a.size();
-	if (n <= 32) {
+	if (n <= reciprocal_threshold) {
 		Magnitude numerator(2 * n + 1);
 		numerator.back() = 1;
 		return divide_schoolbook(numerator, a).first;
 	}
-	std::size_t half = (n + 1) / 2;
+	std::size_t half = n / 2 + 1;
 	Magnitude upper(a.end() - half, a.end());
-	Magnitude x = reciprocal(upper);
-	x.insert(x.begin(), n - half, 0);
-	Magnitude error(2 * n + 1);
+	Magnitude x = reciprocal_lower_bound(upper);
+	Magnitude error(n + half + 1);
 	error.back() = 2;
 	subtract(error, multiply(a, x));
+	error.erase(error.begin(), error.begin() + half - 1);
 	Magnitude result = multiply(x, error);
-	result.erase(result.begin(), result.begin() + 2 * n);
+	result.erase(result.begin(), result.begin() + half + 1);
 	trim(result);
-	Magnitude difference(2 * n + 1);
+	return result;
+}
+
+inline Magnitude reciprocal(const Magnitude &a) {
+	auto result = reciprocal_lower_bound(a);
+	if (a.size() <= reciprocal_threshold) return result;
+	Magnitude difference(2 * a.size() + 1);
 	difference.back() = 1;
 	subtract(difference, multiply(a, result));
 	while (compare(difference, a) >= 0) { increment(result); subtract(difference, a); }
@@ -409,7 +441,7 @@ inline Magnitude reciprocal(const Magnitude &a) {
 inline std::pair<Magnitude, Magnitude> divide(const Magnitude &a, const Magnitude &b) {
 	if (b.empty()) throw std::domain_error("BigInt division by zero");
 	if (compare(a, b) < 0) return {{}, a};
-	if (b.size() <= 64 || a.size() - b.size() <= 64 || (b.size() <= 256 && a.size() - b.size() <= 256)) return divide_schoolbook(a, b);
+	if (b.size() <= 64 || a.size() - b.size() <= 64 || (b.size() <= 512 && a.size() - b.size() <= 512)) return divide_schoolbook(a, b);
 	const std::size_t precision = a.size() - b.size() + 2;
 	if (precision <= b.size() / 2) {
 		const std::size_t skip = b.size() - precision;
@@ -425,7 +457,7 @@ inline std::pair<Magnitude, Magnitude> divide(const Magnitude &a, const Magnitud
 	}
 	Word normalization = base / (b.back() + 1);
 	Magnitude u = multiply_word(a, normalization), v = multiply_word(b, normalization);
-	Magnitude inverse = reciprocal(v), quotient(u.size() - v.size() + 1), remainder;
+	Magnitude inverse = reciprocal_lower_bound(v), quotient(u.size() - v.size() + 1), remainder;
 	std::size_t n = v.size(), blocks = (u.size() - 1) / n + 1;
 	for (std::size_t block = blocks; block--;) {
 		std::size_t first = block * n, count = std::min(n, u.size() - first);
@@ -433,11 +465,11 @@ inline std::pair<Magnitude, Magnitude> divide(const Magnitude &a, const Magnitud
 		std::copy_n(u.begin() + first, count, remainder.begin());
 		trim(remainder);
 		if (compare(remainder, v) < 0) continue;
-		Magnitude digit = multiply(remainder, inverse);
-		if (digit.size() <= 2 * n) digit.clear();
-		else digit.erase(digit.begin(), digit.begin() + 2 * n);
+		Magnitude high(remainder.begin() + n - 1, remainder.end());
+		Magnitude digit = multiply(high, inverse);
+		digit.erase(digit.begin(), digit.begin() + n + 1);
 		subtract(remainder, multiply(digit, v));
-		if (compare(remainder, v) >= 0) { increment(digit); subtract(remainder, v); }
+		while (compare(remainder, v) >= 0) { increment(digit); subtract(remainder, v); }
 		assert(compare(remainder, v) < 0 && first + digit.size() <= quotient.size());
 		std::copy(digit.begin(), digit.end(), quotient.begin() + first);
 	}

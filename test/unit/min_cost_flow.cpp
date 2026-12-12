@@ -127,7 +127,37 @@ void fractional_costs() {
 	}
 }
 
+template<class Cost> void initial_potentials() {
+	const int n = 4096;
+	MinCostFlow<int, Cost> dag(n);
+	for (int v = n - 1; v > 0; --v) dag.add_edge(v - 1, v, 1, -1);
+	dag.add_edge(n - 1, 0, 0, -1);
+	dag.add_edge(0, 1, 1, 2);
+	const auto& p = dag.potentials();
+	for (int v = 0; v < n; ++v) assert(p[v] == -v);
+	assert(dag.flow(0, n - 1, 1).second == 1 - n);
+	dag.reset_flow();
+	assert(dag.slope(0, n - 1, 1).back().second == 1 - n);
+
+	MinCostFlow<int, Cost> residual(8);
+	for (int v = 0; v < 6; ++v) residual.add_edge(v, v + 1, 1, 1);
+	assert(residual.flow(0, 6).second == 6);
+	residual.add_edge(7, 6, 1, -2);
+	assert(residual.potentials()[0] == -8);
+	assert(residual.flow(7, 0).second == -8);
+
+	MinCostFlow<int, Cost> cyclic(9);
+	for (int v = 7; v > 0; --v) cyclic.add_edge(v - 1, v, 1, -1);
+	cyclic.add_edge(5, 3, 1, 2);
+	const auto& q = cyclic.potentials();
+	for (int v = 0; v < 8; ++v) assert(q[v] == -v);
+	assert(q[8] == 0);
+	assert(cyclic.flow(0, 7).second == -7);
+}
+
 int main() {
+	initial_potentials<int>();
+	initial_potentials<double>();
 	fractional_costs();
 	check<int, std::int8_t>();
 	check<int, std::int16_t>();

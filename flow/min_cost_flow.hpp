@@ -26,21 +26,47 @@ class MinCostFlow {
 	bool valid_ = false, zero_flow_ = true;
 	void vertex([[maybe_unused]] int v) const { assert(0 <= v && v < graph_.n); }
 	int index(int i) const { assert(0 <= i && std::size_t(i) < graph_.arcs.size() / 2); return 2 * i; }
+	bool relax(int from, int to, int i) {
+		Distance next = potential_[from] + cost_[i];
+		if constexpr (fractional) {
+			if (flow_detail::reduced_cost(Distance(cost_[i]), potential_[from], potential_[to]) >= 0) return false;
+		} else if (next >= potential_[to]) return false;
+		potential_[to] = next;
+		return true;
+	}
 	void initialize() {
 		if (valid_) return;
-		potential_.assign(graph_.n, Distance(0));
-		bool changed = false;
+		auto& g = graph_;
+		potential_.assign(g.n, Distance(0));
 		int step = zero_flow_ ? 2 : 1;
-		for (int round = 0; round < graph_.n; ++round) {
+		for (int round = 0; round < 2; ++round) {
+			bool changed = false;
+			for (int i = 0; i < int(cost_.size()); i += step)
+				if (g.arcs[i].cap) changed |= relax(g.arcs[i ^ 1].to, g.arcs[i].to, i);
+			if (!changed) { valid_ = true; return; }
+		}
+		g.build();
+		std::vector<int> degree(g.n), queue;
+		queue.reserve(g.n);
+		for (int i = 0; i < int(cost_.size()); i += step)
+			if (g.arcs[i].cap) ++degree[g.arcs[i].to];
+		for (int v = 0; v < g.n; ++v) if (!degree[v]) queue.push_back(v);
+		for (std::size_t head = 0; head < queue.size(); ++head) {
+			int v = queue[head];
+			for (int j = g.start[v]; j < g.start[v + 1]; ++j) {
+				int i = g.order[j], to = g.arcs[i].to;
+				if (!g.arcs[i].cap) continue;
+				relax(v, to, i);
+				if (!--degree[to]) queue.push_back(to);
+			}
+		}
+		int remaining = g.n - int(queue.size());
+		bool changed = false;
+		for (int round = 0; round < remaining; ++round) {
 			changed = false;
 			for (int i = 0; i < int(cost_.size()); i += step) {
-				if (!graph_.arcs[i].cap) continue;
-				int from = graph_.arcs[i ^ 1].to, to = graph_.arcs[i].to;
-				Distance next = potential_[from] + cost_[i];
-				bool improve;
-				if constexpr (fractional) improve = flow_detail::reduced_cost(Distance(cost_[i]), potential_[from], potential_[to]) < 0;
-				else improve = next < potential_[to];
-				if (improve) potential_[to] = next, changed = true;
+				int from = g.arcs[i ^ 1].to;
+				if (g.arcs[i].cap && degree[from]) changed |= relax(from, g.arcs[i].to, i);
 			}
 			if (!changed) break;
 		}

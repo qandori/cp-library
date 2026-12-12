@@ -61,52 +61,57 @@ class Rerooting {
 			built_ = true;
 			return values_;
 		}
-		UndirectedCSR graph(n_, edges_);
-		for (int v = 0; v < n_; ++v)
-			for (int i = graph.start[v]; i < graph.start[v + 1]; ++i) {
-				int id = graph.adj[i].id;
-				graph.adj[i].id = 2 * id + (edges_[id].second == v);
-			}
-		std::vector<int> parent(n_, -2), parent_edge(n_, -1), order;
+		std::vector<int> start;
+		std::unique_ptr<UndirectedCSR::Arc[]> adj;
+		int maximum = undirected_csr_detail::build<true>(n_, edges_, start, adj);
+		auto adjacent = [&](int v) {
+			return std::span<const UndirectedCSR::Arc>(adj.get() + start[v], start[v + 1] - start[v]);
+		};
+		std::vector<int> parent_edge(n_, -2), order;
 		order.reserve(n_);
 		auto visit = [&](int s) {
-			if (parent[s] != -2) return;
-			parent[s] = -1;
+			if (parent_edge[s] != -2) return;
+			parent_edge[s] = -1;
 			order.push_back(s);
 			for (std::size_t i = order.size() - 1; i < order.size(); ++i) {
 				int v = order[i];
-				for (auto [to, id] : graph[v]) {
+				for (auto [to, id] : adjacent(v)) {
 					if (id == parent_edge[v]) continue;
-					assert(parent[to] == -2);
-					if (parent[to] != -2) continue;
-					parent[to] = v, parent_edge[to] = id ^ 1;
+					assert(parent_edge[to] == -2);
+					if (parent_edge[to] != -2) continue;
+					parent_edge[to] = id ^ 1;
 					order.push_back(to);
 				}
 			}
 		};
 		visit(root);
-		for (int v = 0; v < n_; ++v) visit(v);
+		if (order.size() != std::size_t(n_)) for (int v = 0; v < n_; ++v) visit(v);
 		for (auto it = order.rbegin(); it != order.rend(); ++it) {
 			int v = *it, id = parent_edge[v];
 			if (id == -1) continue;
 			E value = unit;
-			for (auto arc : graph[v])
-				if (arc.id != id) value = merge(value, messages_[arc.id ^ 1]);
-			messages_[id] = add_edge(add_vertex(value, v), v, parent[v], id >> 1);
+			int parent = -1;
+			for (auto arc : adjacent(v)) {
+				if (arc.id == id) parent = arc.to;
+				else value = merge(value, messages_[arc.id ^ 1]);
+			}
+			messages_[id] = add_edge(add_vertex(value, v), v, parent, id >> 1);
 		}
 		if constexpr (std::is_default_constructible_v<T>) values_.resize(n_);
 		else values_.assign(n_, unit);
-		int maximum = 0;
-		for (int v = 0; v < n_; ++v) maximum = std::max(maximum, graph.start[v + 1] - graph.start[v]);
 		std::vector<E> prefix(maximum, unit);
 		for (int v : order) {
-			auto arcs = graph[v];
+			auto arcs = adjacent(v);
 			int degree = static_cast<int>(arcs.size());
 			if (degree == 0) {
 				values_[v] = add_vertex(unit, v);
 				continue;
 			}
 			auto incoming = [&](int i) -> const E& { return messages_[arcs[i].id ^ 1]; };
+			if (degree == 1 && parent_edge[v] >= 0) {
+				values_[v] = add_vertex(incoming(0), v);
+				continue;
+			}
 			if (degree > 1) prefix[1] = incoming(0);
 			for (int i = 1; i + 1 < degree; ++i) prefix[i + 1] = merge(prefix[i], incoming(i));
 			values_[v] = add_vertex(degree == 1 ? incoming(0) : merge(prefix[degree - 1], incoming(degree - 1)), v);
@@ -130,6 +135,7 @@ class RerootingDP {
 	int n_;
 	std::vector<std::pair<int, int>> edges_, indices_;
 	std::vector<UndirectedCSR::Arc> arcs_;
+	int maximum_ = 0;
 	std::vector<int> start_, order_, parent_arc_, component_, in_, out_, child_start_, children_;
 	std::vector<E> messages_;
 	std::vector<V> values_, branches_;
@@ -140,18 +146,6 @@ class RerootingDP {
 		return put_edge(value, idx);
 	}
 
-	void build_graph() {
-		start_.assign(std::size_t(n_) + 1, 0);
-		for (auto [u, v] : edges_) ++start_[u + 1], ++start_[v + 1];
-		for (int v = 0; v < n_; ++v) start_[v + 1] += start_[v];
-		arcs_.resize(2 * edges_.size());
-		std::vector<int> cursor = start_;
-		for (int id = 0; id < edge_count(); ++id) {
-			auto [u, v] = edges_[id];
-			arcs_[cursor[u]++] = {v, 2 * id};
-			arcs_[cursor[v]++] = {u, 2 * id + 1};
-		}
-	}
 	void build_order(int root) {
 		parent_arc_.assign(n_, -2);
 		component_.resize(n_);
@@ -228,7 +222,7 @@ class RerootingDP {
 			built_ = true;
 			return {};
 		}
-		build_graph();
+		maximum_ = undirected_csr_detail::build<true>(n_, edges_, start_, arcs_);
 		build_order(root);
 		E unit = e();
 		if constexpr (std::is_default_constructible_v<E>) messages_.resize(arcs_.size());
@@ -259,9 +253,7 @@ class RerootingDP {
 		assert(built_);
 		if (rerooted_) return values_;
 		E unit = e();
-		int maximum = 0;
-		for (int v = 0; v < n_; ++v) maximum = std::max(maximum, start_[v + 1] - start_[v]);
-		std::vector<E> prefix(maximum, unit);
+		std::vector<E> prefix(maximum_, unit);
 		for (int v : order_) {
 			int start = start_[v], degree = start_[v + 1] - start;
 			if (degree == 0) continue;

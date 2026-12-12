@@ -55,29 +55,28 @@ class LCA {
 		assert(n >= 0 && edges.size() == std::size_t(std::max(0, n - 1)));
 		assert(!n || (0 <= root && root < n));
 		in.resize(n);
-		out.resize(n);
+		out.assign(n, 1);
 		order.resize(n);
-		parent.assign(n, -1);
+		parent.assign(n, 0);
 		depth.assign(n, 0);
-		table = StaticRangeMin<int, true>();
-		if (!n) return;
-		std::vector<int> degree(n), neighbors(n);
+		if (!n) { table = {}; return; }
+		auto &degree = depth, &neighbors = parent;
 		for (auto [u, v] : edges) {
 			++degree[u], ++degree[v];
 			neighbors[u] ^= v, neighbors[v] ^= u;
 		}
 		degree[root] += 2;
-		std::fill(out.begin(), out.end(), 1);
 		int count = 0;
 		for (int v = 0; v < n; ++v) if (degree[v] == 1) order[count++] = v;
 		for (int i = 0; i < count; ++i) {
 			int v = order[i], p = neighbors[v];
-			parent[v] = p;
 			out[p] += out[v];
 			neighbors[p] ^= v;
 			if (--degree[p] == 1) order[count++] = p;
 		}
 		assert(count == n - 1);
+		parent[root] = -1;
+		depth[root] = 0;
 		finish(root);
 	}
 
@@ -89,10 +88,9 @@ class LCA {
 		out.assign(n, 1);
 		order.resize(n);
 		depth.assign(n, 0);
-		table = StaticRangeMin<int, true>();
 		edges.clear();
 		edges.reserve(std::max(0, n - 1));
-		if (!n) return;
+		if (!n) { table = {}; return; }
 		int root = -1;
 		bool ordered = true;
 		for (int v = 0; v < n; ++v) {

@@ -1,6 +1,7 @@
 #ifndef TREE_CONTOUR_SUM_HPP
 #define TREE_CONTOUR_SUM_HPP
 
+#include "../components/undirected_csr.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -66,16 +67,9 @@ template<class T = std::int64_t> class TreeContourSum {
 		buckets_.clear(), buckets_.reserve(std::size_t(n) * 2), sums_.clear();
 		offsets_.assign(std::size_t(n) + 1, 0), routes_.clear();
 		if (!n) { micro_.clear(); return; }
-		std::vector<int> start(std::size_t(n) + 1), adjacent(edges.size() * 2);
-		for (auto [u, v] : edges) {
-			assert(0 <= u && u < n && 0 <= v && v < n && u != v);
-			++start[u + 1], ++start[v + 1];
-		}
-		for (int v = 0; v < n; ++v) start[v + 1] += start[v];
-		{
-			auto cursor = start;
-			for (auto [u, v] : edges) adjacent[cursor[u]++] = v, adjacent[cursor[v]++] = u;
-		}
+		UndirectedVertexCSR graph(n, edges);
+		const auto &start = graph.start;
+		const auto &adjacent = graph.adj;
 		if (n > 32) {
 			int maximum = 0, leaf = 0;
 			for (int v = 0; v < n; ++v) {

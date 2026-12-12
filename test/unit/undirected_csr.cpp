@@ -27,6 +27,20 @@ int main() {
 			assert(adjacent.size() == expected[v].size());
 			for (std::size_t i = 0; i < adjacent.size(); ++i) assert(adjacent[i] == expected[v][i].first);
 		}
+		std::vector<int> start;
+		std::vector<UndirectedCSR::Arc> arcs;
+		int maximum = undirected_csr_detail::build<true>(n, edges, start, arcs);
+		assert(start == graph.start);
+		int degree = 0;
+		for (int v = 0; v < n; ++v) degree = std::max(degree, int(graph[v].size()));
+		assert(maximum == degree);
+		auto position = start;
+		for (int i = 0; i < m; ++i) {
+			auto [u, v] = edges[i];
+			auto a = arcs[position[u]++];
+			auto b = arcs[position[v]++];
+			assert(a.to == v && a.id == 2 * i && b.to == u && b.id == 2 * i + 1);
+		}
 		auto moved = std::move(graph);
 		assert(moved.start[n] == 2 * m);
 		auto moved_compact = std::move(compact);

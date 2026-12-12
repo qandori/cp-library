@@ -20,7 +20,11 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 	std::vector<std::uint32_t, DefaultInitAllocator<std::uint32_t>> masks_;
 	SparseTable<T, minimum> blocks_;
 	int block_shift_ = 0;
-	struct Boundaries { std::vector<T> prefix, suffix; };
+	static constexpr bool fast = FastBoundaries && std::is_integral_v<T> && !std::is_same_v<T, bool>;
+	struct Boundaries {
+		using Buffer = std::conditional_t<fast, std::vector<T, DefaultInitAllocator<T>>, std::vector<T>>;
+		Buffer prefix, suffix;
+	};
 	struct Empty {};
 	[[no_unique_address]] std::conditional_t<FastBoundaries, Boundaries, Empty> boundaries_;
 	T within(int first, int l, int r) const {
@@ -38,6 +42,13 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 		const int width = int(std::bit_ceil(unsigned(std::bit_width(unsigned(n)))));
 		block_shift_ = std::countr_zero(unsigned(width));
 		masks_.resize(n);
+		if constexpr (fast) {
+			boundaries_.prefix.resize(n);
+			boundaries_.suffix.resize(n);
+		} else if constexpr (FastBoundaries) {
+			boundaries_.prefix = values_;
+			boundaries_.suffix = values_;
+		}
 		for (int first = 0; first < n;) {
 			int last = first + std::min(width, n - first);
 			std::uint32_t mask = 0;
@@ -46,17 +57,15 @@ template <class T = int, bool FastBoundaries = false> class StaticRangeMin {
 					mask &= ~(std::uint32_t(1) << (std::bit_width(mask) - 1));
 				mask |= std::uint32_t(1) << (i - first);
 				masks_[i] = mask;
+				if constexpr (fast)
+					boundaries_.prefix[i] = values_[first + std::countr_zero(mask)];
+			}
+			if constexpr (FastBoundaries) {
+				if constexpr (fast) boundaries_.suffix[last - 1] = values_[last - 1];
+				else for (int i = first + 1; i < last; ++i) boundaries_.prefix[i] = minimum(boundaries_.prefix[i - 1], values_[i]);
+				for (int i = last - 1; i > first; --i) boundaries_.suffix[i - 1] = minimum(values_[i - 1], boundaries_.suffix[i]);
 			}
 			first = last;
-		}
-		if constexpr (FastBoundaries) {
-			boundaries_.prefix = values_, boundaries_.suffix = values_;
-			for (int first = 0; first < n;) {
-				int last = first + std::min(width, n - first);
-				for (int i = first + 1; i < last; ++i) boundaries_.prefix[i] = minimum(boundaries_.prefix[i - 1], values_[i]);
-				for (int i = last - 1; i > first; --i) boundaries_.suffix[i - 1] = minimum(values_[i - 1], boundaries_.suffix[i]);
-				first = last;
-			}
 		}
 		blocks_.build(n ? ((n - 1) >> block_shift_) + 1 : 0, [&](int i) {
 			int first = i << block_shift_;

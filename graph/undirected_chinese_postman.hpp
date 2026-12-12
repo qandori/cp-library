@@ -98,7 +98,7 @@ class UndirectedChinesePostman {
 		assert(start == -1 || (0 <= start && start < size()));
 		auto result = solve();
 		if (!result) return std::nullopt;
-		return graph_.tour<false>(*result, start);
+		return graph_.tour<false>(std::move(*result), start);
 	}
 };
 

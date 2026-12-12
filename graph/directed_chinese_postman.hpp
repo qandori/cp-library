@@ -61,7 +61,7 @@ class DirectedChinesePostman {
 		assert(start == -1 || (0 <= start && start < size()));
 		auto result = solve();
 		if (!result) return std::nullopt;
-		return graph_.tour<true>(*result, start);
+		return graph_.tour<true>(std::move(*result), start);
 	}
 };
 

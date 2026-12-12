@@ -141,6 +141,17 @@ int main() {
 	assert(result && result->cost == 4 * 78 + 5 * 12);
 	for (int v = 1; v < wheel.size(); ++v) assert(result->multiplicity[3 * v - 1] == 2);
 
+	DirectedChinesePostman repeated(65);
+	for (int i = 0; i < 64; ++i) repeated.add_edge(i, (i + 1) % 64, 1);
+	for (int i = 0; i < 100; ++i) repeated.add_edge(0, 1, 1);
+	auto counts = repeated.solve();
+	auto tour = repeated.solve_tour(42);
+	assert(counts && tour && tour->vertices.front() == 42 && tour->vertices.back() == 42);
+	assert(tour->edges.size() == 64 * 101 && tour->cost == 64 * 101);
+	std::vector<int> used(repeated.edge_count());
+	for (int id : tour->edges) ++used[id];
+	assert(used == counts->multiplicity && !repeated.solve_tour(64));
+
 	constexpr int n = 33000;
 	DirectedChinesePostman long_tour(n);
 	for (int v = 0; v < n; ++v) long_tour.add_edge(v, (v + 1) % n, 1);

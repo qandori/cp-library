@@ -141,6 +141,14 @@ class MinCostBFlow {
 		Wide sum = 0;
 		for (Wide b : balance) sum += b;
 		if (sum) return std::nullopt;
+		if (m >= 32 && !objective && (s < 0 || lower == upper) && n <= std::numeric_limits<int>::max() / 2 - m - 1) {
+			Result result{Total(0), {}, {}, s < 0 ? Cap(0) : lower};
+			if (s >= 0) balance[s] += lower, balance[t] -= lower;
+			auto budget = std::max<std::uint64_t>(10000, std::min<std::uint64_t>(100000000, std::uint64_t(n) * m * 8));
+			flow_detail::NetworkSimplex<Residual, std::int64_t> solver(n, m, budget);
+			if (solver.circulation(edges_, balance, result)) return result;
+			if (s >= 0) balance[s] -= lower, balance[t] += lower;
+		}
 		MinCostFlow<Residual, Cost, Total> graph(n + 2);
 		graph.reserve(std::size_t(m) + n + (s >= 0));
 		using BaseTotal = std::conditional_t<std::is_integral_v<Total> || std::is_same_v<Total, Wide>, __uint128_t, Total>;

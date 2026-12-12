@@ -8,84 +8,100 @@ namespace flow_detail {
 template<class Cap, class Excess> Cap push_relabel_run(Graph<Cap>& graph, int s, int t) {
 	int n = graph.n;
 	assert(n <= std::numeric_limits<int>::max() / 2 - 1);
-	int dead = 2 * n;
 	std::vector<Excess> excess(n);
-	std::vector<int> height(n), current(n), count(std::size_t(dead) + 1), head(std::size_t(dead) + 1, -1), next(n), queue(n);
-	std::vector<unsigned char> active(n);
-	int highest = -1;
-	std::size_t work = 0, threshold = std::max<std::size_t>(1, 4 * graph.arcs.size() + n);
+	std::vector<int> height(n), current(n), count(n), head(n, -1), next(n), queue(n);
+	int highest = -1, tallest = 0;
+	std::size_t work = 0, threshold = 4 * graph.arcs.size() + n;
 	auto activate = [&](int v) {
-		if (v == s || v == t || active[v] || !excess[v] || height[v] == dead) return;
-		active[v] = 1;
-		next[v] = head[height[v]], head[height[v]] = v;
-		highest = std::max(highest, height[v]);
+		int h = height[v];
+		next[v] = head[h], head[h] = v;
+		highest = std::max(highest, h);
 	};
-	auto buckets = [&] {
-		std::fill(head.begin(), head.end(), -1);
-		std::fill(active.begin(), active.end(), 0);
-		highest = -1;
-		for (int v = 0; v < n; ++v) activate(v);
-	};
-	auto global = [&] {
-		std::fill(height.begin(), height.end(), n + 1);
+	auto global = [&](int root) {
+		std::fill(height.begin(), height.end(), n);
 		std::fill(count.begin(), count.end(), 0);
 		std::copy_n(graph.start.begin(), n, current.begin());
-		height[s] = n, height[t] = 0;
+		height[root] = 0;
 		int first = 0, last = 0;
-		queue[last++] = t;
+		queue[last++] = root;
 		while (first < last) {
 			int v = queue[first++];
+			++count[height[v]];
+			tallest = height[v];
 			for (int j = graph.start[v]; j < graph.start[v + 1]; ++j) {
 				int i = graph.order[j], u = graph.arcs[i].to;
-				if (u != s && height[u] == n + 1 && graph.arcs[i ^ 1].cap) height[u] = height[v] + 1, queue[last++] = u;
+				if (height[u] == n && u != s && u != t && graph.arcs[i ^ 1].cap)
+					height[u] = height[v] + 1, queue[last++] = u;
 			}
 		}
-		for (int h : height) ++count[h];
 		work = 0;
 	};
-	global();
+	global(t);
 	for (int j = graph.start[s]; j < graph.start[s + 1]; ++j) {
 		int i = graph.order[j];
 		auto& e = graph.arcs[i];
-		if (e.to == s || !e.cap || height[e.to] >= n) continue;
+		if (!e.cap || height[e.to] == n) continue;
+		if (!excess[e.to] && e.to != t) activate(e.to);
 		excess[e.to] += e.cap, graph.arcs[i ^ 1].cap += e.cap, e.cap = 0;
 	}
-	buckets();
-	while (highest >= 0) {
-		if (head[highest] < 0) { --highest; continue; }
-		int v = head[highest];
-		head[highest] = next[v];
-		if (!active[v] || height[v] != highest) continue;
-		active[v] = 0;
-		while (excess[v] && height[v] < dead) {
-			if (current[v] == graph.start[v + 1]) {
-				int old = height[v], value = dead;
-				for (int j = graph.start[v]; j < graph.start[v + 1]; ++j) {
-					const auto& e = graph.arcs[graph.order[j]];
-					if (e.cap) value = std::min(value, height[e.to] + 1);
-				}
-				work += graph.start[v + 1] - graph.start[v];
-				--count[old], ++count[value], height[v] = value, current[v] = graph.start[v];
-				if (old < n && !count[old]) {
-					for (int u = 0; u < n; ++u) if (old < height[u] && height[u] < n) {
-						--count[height[u]], height[u] = n + 1, ++count[n + 1], current[u] = graph.start[u];
+	bool pending = false;
+	for (int root : {t, s}) {
+		if (root == s) {
+			if (!pending) break;
+			global(s);
+			for (int v = 0; v < n; ++v) if (v != s && v != t && excess[v]) activate(v);
+		}
+		while (highest >= 0) {
+			if (head[highest] < 0) { --highest; continue; }
+			int v = head[highest];
+			head[highest] = next[v];
+			int end = graph.start[v + 1];
+			while (excess[v]) {
+				int &j = current[v];
+				if (j == end) {
+					int old = height[v], value = n;
+					if (--count[old] == 0 && root == t) {
+						if (tallest > old) {
+							for (int& h : height) if (h > old) h = n;
+							std::fill(count.begin() + old, count.begin() + tallest + 1, 0);
+						}
+						tallest = old - 1;
+					} else {
+						for (int k = graph.start[v]; k < end; ++k) {
+							const auto& e = graph.arcs[graph.order[k]];
+							if (e.cap && height[e.to] + 1 < value) value = height[e.to] + 1, j = k;
+						}
+						work += end - graph.start[v];
 					}
-					buckets();
-					break;
+					if (value == n) {
+						assert(root == t);
+						height[v] = n;
+						pending = true;
+						break;
+					}
+					++count[value], height[v] = value;
+					tallest = std::max(tallest, value);
+					continue;
 				}
-			} else {
 				++work;
-				int i = graph.order[current[v]];
+				int i = graph.order[j];
 				auto& e = graph.arcs[i];
-				if (!e.cap || height[v] != height[e.to] + 1) { ++current[v]; continue; }
+				if (!e.cap || height[v] != height[e.to] + 1) { ++j; continue; }
+				if (!excess[e.to] && e.to != root) activate(e.to);
 				Cap amount = Cap(std::min(excess[v], Excess(e.cap)));
 				e.cap -= amount, graph.arcs[i ^ 1].cap += amount;
 				excess[v] -= amount, excess[e.to] += amount;
-				activate(e.to);
+			}
+			if (work >= threshold) {
+				global(root);
+				std::fill(head.begin(), head.end(), -1);
+				highest = -1;
+				for (int u = 0; u < n; ++u) if (u != s && u != t && excess[u]) {
+					if (height[u] < n) activate(u);
+					else pending = true;
+				}
 			}
 		}
-		activate(v);
-		if (work >= threshold) { global(); buckets(); }
 	}
 	assert(excess[t] <= Excess(std::numeric_limits<Cap>::max()));
 	return Cap(excess[t]);

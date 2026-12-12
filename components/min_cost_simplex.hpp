@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 
 namespace flow_detail {
 template<class Cap, class Price = __int128_t> class NetworkSimplex {
@@ -15,19 +16,21 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 	std::vector<Edge> edges;
 	std::vector<Cost> potential;
 	std::uint64_t work = 0, budget;
-	bool solve() {
+	bool solve(const __int128_t *balance = nullptr, Cost artificial_cost = 1) {
 		const int original_edge_count = int(edges.size());
 		potential.assign(n + 1, Cost(0));
-		const Cost artificial_cost = 1;
 
 		std::vector<Parent> parent(n);
 		edges.reserve(original_edge_count + 2 * n);
 
 		for (int vertex = 0; vertex < n; ++vertex) {
-			edges.push_back(Edge{n, 0, artificial_cost});
-			edges.push_back(Edge{vertex, 0, -artificial_cost});
-			potential[vertex] = -artificial_cost;
-			parent[vertex] = Parent{n, int(edges.size()) - 2, 0, 0};
+			__int128_t b = balance ? balance[vertex] : 0;
+			if (b < -__int128_t(std::numeric_limits<Cap>::max()) || b > __int128_t(std::numeric_limits<Cap>::max())) return false;
+			Cost price = b < 0 ? -artificial_cost : artificial_cost;
+			edges.push_back(Edge{n, 0, price});
+			edges.push_back(Edge{vertex, 0, -price});
+			potential[vertex] = -price;
+			parent[vertex] = Parent{n, int(edges.size()) - 2, Cap(b < 0 ? -b : 0), Cap(b > 0 ? b : 0)};
 		}
 
 		std::vector<int> depth(n + 1, 1);
@@ -239,6 +242,40 @@ template<class Cap, class Price = __int128_t> class NetworkSimplex {
 	}
 
 public:
+	NetworkSimplex(int vertices, int m, std::uint64_t budget) : n(vertices), budget(budget) {
+		edges.reserve(2 * (std::size_t(n) + m));
+	}
+	template<class Input, class Result>
+	bool circulation(const Input& input, std::vector<__int128_t> balance, Result& result) {
+		using OutputCost = typename decltype(result.potential)::value_type;
+		using Total = decltype(result.cost);
+		__int128_t maximum = 0;
+		for (const auto& e : input) {
+			maximum = std::max(maximum, e.cost < 0 ? -__int128_t(e.cost) : __int128_t(e.cost));
+			auto base = e.cost < 0 ? e.upper : e.lower;
+			balance[e.from] -= base;
+			balance[e.to] += base;
+			edges.push_back({e.to, Cap(__int128_t(e.upper) - base), Cost(e.cost)});
+			edges.push_back({e.from, Cap(__int128_t(base) - e.lower), Cost(-__int128_t(e.cost))});
+		}
+		__int128_t penalty = maximum * n + 1;
+		if (penalty > std::numeric_limits<Price>::max() / 8 || !solve(balance.data(), Price(penalty))) return false;
+		for (int v = 0; v < n; ++v)
+			if (edges[2 * (input.size() + v) + (balance[v] >= 0)].cap) return false;
+		for (int v = 0; v < n; ++v)
+			if (potential[v] < std::numeric_limits<OutputCost>::min() || potential[v] > std::numeric_limits<OutputCost>::max()) return false;
+		result.potential.assign(potential.begin(), potential.begin() + n);
+		result.flow.reserve(input.size());
+		using Sum = std::conditional_t<std::is_integral_v<Total> || std::is_same_v<Total, __int128_t>, __uint128_t, Total>;
+		Sum sum = 0;
+		for (std::size_t i = 0; i < input.size(); ++i) {
+			auto value = __int128_t(input[i].lower) + edges[2 * i + 1].cap;
+			result.flow.push_back(value);
+			sum += Sum(value * input[i].cost);
+		}
+		result.cost = Total(sum);
+		return true;
+	}
 	template<class Cost>
 	NetworkSimplex(const Graph<Cap>& graph, const std::vector<Cost>& costs, int s, int t, Cap limit, std::uint64_t budget,
 		__int128_t forcing_cost = -1)

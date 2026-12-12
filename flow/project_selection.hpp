@@ -169,6 +169,11 @@ template<class Cost = std::int64_t> class ProjectSelection {
 			if (cost < 0) base += cost;
 		}
 		assert(bound < Wide(std::numeric_limits<Cap>::max()));
+		if (edges_.empty() && hard_.empty()) {
+			std::vector<bool> selected(n_);
+			for (int v = 0; v < n_; ++v) selected[v] = (unary_[v] < 0) != orientation(v);
+			return Result{base, std::move(selected)};
+		}
 		const Cap infinity = capacity(bound + 1);
 		const int source = static_cast<int>(unary_.size()), sink = source + 1;
 		MaxFlow<Cap> graph(source + 2);
@@ -180,7 +185,7 @@ template<class Cost = std::int64_t> class ProjectSelection {
 			if (unary_[v] < 0) graph.add_edge(source, v, capacity(-unary_[v]));
 			else if (unary_[v] > 0) graph.add_edge(v, sink, capacity(unary_[v]));
 		}
-		Cap cut = hard_.empty() ? graph.flow(source, sink) : graph.flow(source, sink, infinity);
+		Cap cut = graph.flow(source, sink, infinity);
 		if (cut == infinity) return std::nullopt;
 		Wide cost = base + Wide(cut);
 		auto selected = graph.min_cut(source);

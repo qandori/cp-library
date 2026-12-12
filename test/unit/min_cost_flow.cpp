@@ -156,6 +156,17 @@ template<class Cost> void initial_potentials() {
 }
 
 int main() {
+	for (int n : {24, 2000}) {
+		MinCostFlow<int, int, int> graph(n);
+		for (int i = 1; i <= 20; ++i) {
+			graph.add_edge(0, i, 1, -i);
+			graph.add_edge(i, n - 1, 1, i + (i <= 12 ? -3 : 5));
+		}
+		assert((graph.slope(0, n - 1, 17) == std::vector<std::pair<int, int>>{{0, 0}, {12, -36}, {17, -11}}));
+		assert((graph.flow(0, n - 1) == std::pair{3, 15}));
+		graph.reset_flow();
+		assert((graph.flow(0, n - 1) == std::pair{20, 4}));
+	}
 	initial_potentials<int>();
 	initial_potentials<double>();
 	fractional_costs();

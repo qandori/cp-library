@@ -12,54 +12,6 @@ template<class Cap = std::int64_t> class MaxFlow {
 	void vertex([[maybe_unused]] int v) const { assert(0 <= v && v < graph_.n); }
 	int index(int i) const { assert(0 <= i && std::size_t(i) < graph_.arcs.size() / 2); return 2 * i; }
 
-	[[gnu::noinline]] Cap limited_flow(int s, int t, Cap limit) {
-		auto& g = graph_;
-		std::vector<int> level(g.n), iter(g.n), queue(g.n);
-		struct Frame { int v; Cap limit, sent; };
-		std::vector<Frame> stack;
-		stack.reserve(g.n);
-		Cap total = 0;
-		while (total < limit) {
-			std::fill(level.begin(), level.end(), -1);
-			level[s] = 0;
-			int head = 0, tail = 0;
-			queue[tail++] = s;
-			while (head < tail && level[t] < 0) {
-				int v = queue[head++];
-				for (int i = g.start[v]; i < g.start[v + 1]; ++i) {
-					const auto& e = g.arcs[g.order[i]];
-					if (!e.cap || level[e.to] >= 0) continue;
-					level[e.to] = level[v] + 1;
-					queue[tail++] = e.to;
-				}
-			}
-			if (level[t] < 0) break;
-			std::copy_n(g.start.begin(), g.n, iter.begin());
-			stack.push_back({t, Cap(limit - total), Cap(0)});
-			while (!stack.empty()) {
-				auto& frame = stack.back();
-				int v = frame.v;
-				if (v == s || frame.sent == frame.limit || iter[v] == g.start[v + 1]) {
-					Cap sent = v == s ? frame.limit : frame.sent;
-					if (v != s && sent < frame.limit) level[v] = g.n;
-					stack.pop_back();
-					if (stack.empty()) { total += sent; break; }
-					auto& parent = stack.back();
-					int id = g.order[iter[parent.v]];
-					g.arcs[id].cap += sent, g.arcs[id ^ 1].cap -= sent;
-					parent.sent += sent;
-					if (parent.sent < parent.limit) ++iter[parent.v];
-				} else {
-					int id = g.order[iter[v]];
-					const auto& e = g.arcs[id];
-					if (level[e.to] < 0 || level[e.to] >= level[v] || !g.arcs[id ^ 1].cap) ++iter[v];
-					else stack.push_back({e.to, std::min<Cap>(frame.limit - frame.sent, g.arcs[id ^ 1].cap), Cap(0)});
-				}
-			}
-		}
-		return total;
-	}
-
   public:
 	using capacity_type = Cap;
 	struct Edge { int from, to; Cap cap, flow; };
@@ -89,6 +41,9 @@ template<class Cap = std::int64_t> class MaxFlow {
 	Cap flow(int s, int t) {
 		vertex(s), vertex(t);
 		assert(s != t);
+		graph_.build();
+		if (graph_.start[s + 1] - graph_.start[s] >= graph_.n / 3 && graph_.n >= 128)
+			return flow(s, t, std::numeric_limits<Cap>::max());
 		return flow_detail::push_relabel(graph_, s, t);
 	}
 	Cap flow(int s, int t, Cap limit) {
@@ -96,7 +51,7 @@ template<class Cap = std::int64_t> class MaxFlow {
 		assert(s != t && limit >= 0);
 		if (!limit || graph_.arcs.empty()) return Cap(0);
 		graph_.build();
-		return limited_flow(s, t, limit);
+		return flow_detail::dinic(graph_, s, t, limit, [](int) { return true; });
 	}
 	std::vector<bool> min_cut(int s) {
 		vertex(s);

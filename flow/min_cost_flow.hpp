@@ -81,6 +81,7 @@ class MinCostFlow {
 		if constexpr (fractional) return std::signbit(d);
 		else return d < 0;
 	}
+	bool sparse() const { return graph_.arcs.size() < std::size_t(graph_.n) / 8; }
 	template<class Report> std::pair<Cap, Accumulator> run(int s, int t, Cap limit, Report report, int rounds = -1) {
 		vertex(s), vertex(t);
 		assert(s != t && limit >= 0);
@@ -89,15 +90,20 @@ class MinCostFlow {
 		initialize();
 		auto& g = graph_;
 		const Distance inf = std::numeric_limits<Distance>::max();
-		std::vector<Distance> distance(g.n);
+		std::vector<Distance> distance(g.n, inf);
+		const bool reset_edges = sparse();
 		std::vector<int> parent(g.n), zero, settled;
 		zero.reserve(g.n), settled.reserve(g.n);
 		using State = std::pair<Distance, int>;
 		std::conditional_t<fractional, DaryHeap<State, std::greater<State>, 4>, RadixHeap<Cost>> heap;
 		Cap sent = 0;
 		Accumulator total = 0;
+		Distance last_price = 0;
+		int streak = 0, batches = 0;
 		while (sent < limit && rounds != 0) {
-			std::fill(distance.begin(), distance.end(), inf);
+			if (sent && reset_edges) {
+				for (const auto& e : g.arcs) distance[e.to] = inf;
+			} else if (sent) std::fill(distance.begin(), distance.end(), inf);
 			zero.clear(), settled.clear(), heap.clear();
 			distance[s] = 0;
 			zero.push_back(s);
@@ -130,7 +136,7 @@ class MinCostFlow {
 			}
 			if (!marked(distance[t])) break;
 			Distance best = mark(distance[t]);
-			for (int v : settled) potential_[v] -= best - mark(distance[v]);
+			if (best) for (int v : settled) potential_[v] -= best - mark(distance[v]);
 			Cap amount = limit - sent;
 			for (int v = t; v != s; v = g.arcs[parent[v] ^ 1].to) amount = std::min(amount, g.arcs[parent[v]].cap);
 			zero_flow_ = false;
@@ -140,8 +146,23 @@ class MinCostFlow {
 				g.arcs[i].cap -= amount, g.arcs[i ^ 1].cap += amount;
 				if constexpr (fractional) price += cost_[i];
 			}
-			if constexpr (!fractional) price = potential_[t] - potential_[s];
-			sent += amount, total += Accumulator(amount) * Accumulator(price);
+			if constexpr (!fractional) {
+				price = potential_[t] - potential_[s];
+				streak = price == last_price ? streak + 1 : 1;
+				last_price = price;
+				if (streak == 4 && (rounds < 0 || batches < 2) && amount < limit - sent) {
+					auto tight = [&](int i) {
+						return __int128_t(cost_[i]) + potential_[g.arcs[i ^ 1].to] == potential_[g.arcs[i].to];
+					};
+					amount += flow_detail::dinic<true>(g, s, t, Cap(limit - sent - amount), tight);
+					if (rounds > 0) ++batches;
+					streak = 0;
+				}
+			}
+			sent += amount;
+			if constexpr (!fractional && std::is_integral_v<Total> && sizeof(Total) < 16)
+				total = Total(__int128_t(total) + __int128_t(amount) * price);
+			else total += Accumulator(amount) * Accumulator(price);
 			report(sent, total, price);
 			if (rounds > 0) --rounds;
 		}
@@ -196,6 +217,9 @@ class MinCostFlow {
 	}
 	std::pair<Cap, Total> flow(int s, int t, Cap limit = std::numeric_limits<Cap>::max()) {
 		int count = 0, budget = 8;
+		if constexpr (!fractional) {
+			if (sparse()) budget = std::max(budget, edge_count());
+		}
 		auto result = run(s, t, limit, [&](Cap, Accumulator, Distance) { ++count; }, budget);
 		if (count == budget && result.first < limit) {
 			Cap remaining = limit - result.first;

@@ -87,6 +87,12 @@ template<class Cap, class Cost> void random_check(int trials) {
 			int flow = lower + rng() % (upper - lower + 1);
 			supply[from] += flow, supply[to] -= flow;
 		}
+		if (trial % 7 == 0) {
+			for (; m < 32; ++m) {
+				graph.add_edge(0, 0, Cap(-1), Cap(-1), Cost(2));
+				edges.push_back({0, 0, -1, -1, 2});
+			}
+		}
 		if (trial % 3) {
 			for (auto& value : supply) value = int(rng() % 9) - 4;
 			if (trial % 3 == 1) supply.back() -= std::accumulate(supply.begin(), supply.end(), 0);

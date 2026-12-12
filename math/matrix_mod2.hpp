@@ -3,6 +3,7 @@
 
 #include "../components/matrix_mod2_kernel.hpp"
 #include "../data_structure/dynamic_bitset.hpp"
+#include <bit>
 #include <cstring>
 #include <initializer_list>
 #include <string_view>
@@ -265,13 +266,11 @@ class MatrixMod2 {
 	DynamicBitset operator*(const Range& values) const { return *this * DynamicBitset(values); }
 	MatrixMod2 pow(std::uint64_t exponent) const {
 		assert(h_ == w_);
-		MatrixMod2 result = identity(h_);
-		if (!exponent) return result;
-		MatrixMod2 base = *this;
-		while (exponent) {
-			if (exponent & 1) result *= base;
-			exponent >>= 1;
-			if (exponent) base *= base;
+		if (!exponent) return identity(h_);
+		MatrixMod2 result = *this;
+		for (auto bit = std::bit_floor(exponent) >> 1; bit; bit >>= 1) {
+			result *= result;
+			if (exponent & bit) result *= *this;
 		}
 		return result;
 	}

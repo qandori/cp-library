@@ -92,6 +92,9 @@ int main() {
 	assert(weighted_lis(a, negative).empty());
 	assert(weighted_lis_value(a, negative) == 0);
 	assert(weighted_lis_values(a, negative) == negative);
+	auto unused = [](int, int) { assert(false); return false; };
+	assert(weighted_lis_value(a, negative, unused) == 0);
+	assert(weighted_lis(a, negative, unused).empty());
 	std::vector<long long> zeros(4);
 	assert(weighted_lis_value(a, zeros) == 0);
 	check<true>(a, zeros, std::less<>{});
@@ -104,7 +107,7 @@ int main() {
 	std::array<Item, 5> items{Item{3, "a"}, Item{1, "b"}, Item{3, "c"}, Item{4, "d"}, Item{2, "e"}};
 	check<true>(items, fixed, [](const Item &x, const Item &y) { return x.key < y.key; });
 	check<false>(items, fixed, [](const Item &x, const Item &y) { return x.key < y.key; });
-	std::vector<std::int64_t> keys(4097);
+	std::vector<std::int64_t> keys(10000);
 	std::vector<int> costs(keys.size());
 	for (std::size_t i = 0; i < keys.size(); ++i) {
 		keys[i] = std::int64_t(random() % 17) - 8;

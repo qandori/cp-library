@@ -157,14 +157,25 @@ class [[nodiscard, gnu::warn_unused]] Matrix {
 		assert(int(v.size()) == w);
 		return Arithmetic::multiply(a, v, h, w, 1);
 	}
-	Matrix pow(std::uint64_t exponent) const {
+	Matrix pow(std::uint64_t k) const {
 		assert(h == w);
-		if (auto power = Arithmetic::power(a, h, exponent)) {
-			Matrix res(h);
+		if (!k) return identity(h);
+		if (k == 1) return *this;
+		if (auto power = Arithmetic::power(a, h, k)) {
+			Matrix res;
+			res.h = res.w = h;
 			res.a = std::move(*power);
 			return res;
 		}
-		return pow(exponent, [](Matrix &) {});
+		Matrix x = *this;
+		for (; !(k & 1); k >>= 1) x *= x;
+		if (k == 1) return x;
+		Matrix res = x;
+		for (k >>= 1; k; k >>= 1) {
+			x *= x;
+			if (k & 1) res *= x;
+		}
+		return res;
 	}
 	template <class Normalize>
 	Matrix pow(std::uint64_t exponent, Normalize normalize) const {

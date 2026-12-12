@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <cassert>
 #include <cstddef>
-#include <cstdint>
 #include <vector>
 
 template<class Reset, class Apply, class Check>
@@ -29,40 +28,43 @@ std::vector<int> parallel_binary_search(int update_count, int query_count, Reset
 		for (int id : order) answer[id] = 1;
 		return answer;
 	}
-	struct Group { int last, low, high; };
+	struct Group {
+		int first, last, low, high;
+		int middle() const { return low + (high - low) / 2; }
+	};
 	std::vector<Group> groups, next;
 	groups.reserve(std::min(order.size(), std::size_t(update_count)));
 	next.reserve(groups.capacity());
-	groups.push_back({int(order.size()), 0, update_count});
+	groups.push_back({0, int(order.size()), 0, update_count});
 	std::vector<int> scratch(order.size());
+	int time = update_count;
 	while (!groups.empty()) {
-		reset();
-		int time = 0, first = 0;
-		bool pending = false;
+		if (time > groups.front().middle()) {
+			reset();
+			time = 0;
+		}
 		next.clear();
 		for (const auto &g : groups) {
-			int begin = first;
-			first = g.last;
-			if (g.high - g.low == 1) { next.push_back(g); continue; }
-			const int middle = g.low + (g.high - g.low) / 2;
-			while (std::uint32_t(time) < std::uint32_t(middle)) apply(time++);
-			int left = begin, right = g.last;
-			for (int i = begin; i < g.last; ++i) {
+			const int middle = g.middle();
+			while (time < middle) apply(time++);
+			if (g.high - g.low == 2) {
+				for (int i = g.first; i < g.last; ++i) {
+					int id = order[i];
+					answer[id] = check(id) ? middle : g.high;
+				}
+				continue;
+			}
+			int left = g.first, right = g.last;
+			for (int i = g.first; i < g.last; ++i) {
 				int id = order[i];
 				if (check(id)) scratch[left++] = id;
 				else scratch[--right] = id;
 			}
-			std::reverse(scratch.begin() + right, scratch.begin() + g.last);
-			if (g.low + 1 == middle) {
-				for (int i = begin; i < left; ++i) answer[scratch[i]] = middle;
-			} else if (left != begin) pending = true;
-			if (left != begin) next.push_back({left, g.low, middle});
-			if (middle + 1 == g.high) {
-				for (int i = right; i < g.last; ++i) answer[scratch[i]] = g.high;
-			} else if (right != g.last) pending = true;
-			if (right != g.last) next.push_back({g.last, middle, g.high});
+			if (middle == g.low + 1) {
+				for (int i = g.first; i < left; ++i) answer[scratch[i]] = middle;
+			} else if (left != g.first) next.push_back({g.first, left, g.low, middle});
+			if (right != g.last) next.push_back({right, g.last, middle, g.high});
 		}
-		if (!pending) break;
 		groups.swap(next);
 		order.swap(scratch);
 	}

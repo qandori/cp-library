@@ -111,28 +111,33 @@ struct FrobeniusPower {
 		}
 		return std::nullopt;
 	}
-	static Row power(const Row &relation, std::uint64_t k) {
-		const int d = int(relation.size());
-		Row p{1};
-		for (int bit = int(std::bit_width(k)) - 1; bit >= 0; --bit) {
-			const int m = int(p.size());
-			Row reversed(p.rbegin(), p.rend()), square(2 * m - 1);
-			for (int i = 0; i < int(square.size()); ++i) {
-				int first = std::max(0, i - m + 1), last = std::min(m, i + 1);
-				square[i] = Ops::dot(p.data() + first, reversed.data() + m - 1 - i + first, last - first);
+	static Row power(const Row &r, std::uint64_t k) {
+		int d = int(r.size());
+		if (d == 1) {
+			V v = k ? r[0] : 1;
+			for (auto bit = std::bit_floor(k) >> 1; bit; bit >>= 1) {
+				v = Ops::mul(v, v);
+				if (bit & k) v = Ops::mul(v, r[0]);
 			}
-			for (int i = int(square.size()) - 1; i >= d; --i)
-				if (square[i]) Ops::axpy(square.data() + i - d, relation.data(), d, square[i]);
-			square.resize(std::min<int>(d, square.size()));
-			p = std::move(square);
-			if ((k >> bit) & 1) {
-				p.insert(p.begin(), 0);
-				if (int(p.size()) > d) {
-					V lead = p.back();
-					p.pop_back();
-					if (lead) Ops::axpy(p.data(), relation.data(), d, lead);
-				}
+			return {v};
+		}
+		int bits = 0;
+		while ((k >> bits) >= r.size()) ++bits;
+		Row p((k >> bits) + 1);
+		p.back() = 1;
+		while (bits) {
+			int m = int(p.size()), shift = (k >> --bits) & 1;
+			Row rev(p.rbegin(), p.rend()), q(2 * m - 1 + shift);
+			for (int i = 0; i < 2 * m - 1; ++i) {
+				int l = std::max(0, i + 1 - m);
+				V v = Ops::dot(p.data() + l, rev.data() + (m - 1 - i + l), (i + 1) / 2 - l);
+				v = Ops::add(v, v);
+				q[i + shift] = i & 1 ? v : Ops::add(v, Ops::mul(p[i / 2], p[i / 2]));
 			}
+			for (int i = int(q.size()) - 1; i >= d; --i)
+				if (q[i]) Ops::axpy(q.data() + i - d, r.data(), d, q[i]);
+			q.resize(std::min(r.size(), q.size()));
+			p.swap(q);
 		}
 		p.resize(d);
 		return p;
@@ -232,39 +237,40 @@ struct FrobeniusPower {
 		auto relation_blocks = decompose();
 		if (!relation_blocks) return std::nullopt;
 		const auto &relations = *relation_blocks;
-			std::vector<T> b(std::size_t(n) * n), companion(b.size());
-			for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
-				b[std::size_t(j) * n + i] = T::raw(basis[i][j]);
-			int start = 0;
-			for (const auto &relation : relations) {
-				const int d = int(relation.size());
-				Row p = power(relation, exponent);
-				for (int j = 0; j < d; ++j) {
-					for (int i = 0; i < d; ++i) companion[std::size_t(start + i) * n + start + j] = T::raw(p[i]);
-					V lead = p.back();
-					std::move_backward(p.begin(), p.end() - 1, p.end());
-					p[0] = 0;
-					if (lead) Ops::axpy(p.data(), relation.data(), d, lead);
-				}
-				start += d;
+		std::vector<T> b(std::size_t(n) * n), companion(b.size());
+		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
+			b[std::size_t(j) * n + i] = T::raw(basis[i][j]);
+		int start = 0;
+		for (const auto &relation : relations) {
+			const int d = int(relation.size());
+			Row p = power(relation, exponent);
+			for (int j = 0; j < d; ++j) {
+				for (int i = 0; i < d; ++i) companion[std::size_t(start + i) * n + start + j] = T::raw(p[i]);
+				if (j + 1 == d) break;
+				V lead = p.back();
+				std::move_backward(p.begin(), p.end() - 1, p.end());
+				p[0] = 0;
+				if (lead) Ops::axpy(p.data(), relation.data(), d, lead);
 			}
-			auto result = multiply(b, companion, n, n, n);
-			Row columns(result.size());
-			for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
-				columns[std::size_t(j) * n + i] = result[std::size_t(i) * n + j].val();
-			for (int j = 0; j < n; ++j) {
-				auto *column = columns.data() + std::size_t(j) * n;
-				for (int i = 0; i < j; ++i) if (upper[std::size_t(i) * n + j])
-					Ops::axpy(column, columns.data() + std::size_t(i) * n, n, Ops::neg(upper[std::size_t(i) * n + j]));
-				Ops::scale(column, n, inverses[j]);
-			}
-			for (int j = n - 1; j >= 0; --j) {
-				auto *column = columns.data() + std::size_t(j) * n;
-				for (int i = j + 1; i < n; ++i) if (reduced[j][pivots[i]])
-					Ops::axpy(column, columns.data() + std::size_t(i) * n, n, Ops::neg(reduced[j][pivots[i]]));
-			}
-			for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
-				result[std::size_t(i) * n + pivots[j]] = T::raw(columns[std::size_t(j) * n + i]);
+			start += d;
+		}
+		auto result = multiply(b, companion, n, n, n);
+		Row columns(result.size());
+		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
+			columns[std::size_t(j) * n + i] = result[std::size_t(i) * n + j].val();
+		for (int j = 0; j < n; ++j) {
+			auto *column = columns.data() + std::size_t(j) * n;
+			for (int i = 0; i < j; ++i) if (upper[std::size_t(i) * n + j])
+				Ops::axpy(column, columns.data() + std::size_t(i) * n, n, Ops::neg(upper[std::size_t(i) * n + j]));
+			Ops::scale(column, n, inverses[j]);
+		}
+		for (int j = n - 1; j >= 0; --j) {
+			auto *column = columns.data() + std::size_t(j) * n;
+			for (int i = j + 1; i < n; ++i) if (reduced[j][pivots[i]])
+				Ops::axpy(column, columns.data() + std::size_t(i) * n, n, Ops::neg(reduced[j][pivots[i]]));
+		}
+		for (int i = 0; i < n; ++i) for (int j = 0; j < n; ++j)
+			result[std::size_t(i) * n + pivots[j]] = T::raw(columns[std::size_t(j) * n + i]);
 		return result;
 	}
 };

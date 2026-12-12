@@ -59,8 +59,14 @@ int main() {
 	auto all_true = parallel_binary_search(std::numeric_limits<int>::max(), 5,
 		[&] { ++resets; }, [](int) { assert(false); }, [](int) { return true; });
 	assert(all_true == std::vector<int>(5, 0) && resets == 1);
+	int time = 0, updates = 0;
+	resets = 0;
+	auto last = parallel_binary_search(129, 7, [&] { time = 0; ++resets; },
+		[&](int i) { assert(i == time); ++time; ++updates; }, [&](int) { return time == 129; });
+	assert(last == std::vector<int>(7, 129) && resets == 2 && updates == 257);
+	resets = 0;
 	int applied = 0;
 	auto all_false = parallel_binary_search(20, 5, [&] { applied = 0; ++resets; },
 		[&](int i) { assert(i == applied++); }, [](int) { return false; });
-	assert(all_false == std::vector<int>(5, -1) && applied == 20 && resets == 2);
+	assert(all_false == std::vector<int>(5, -1) && applied == 20 && resets == 1);
 }

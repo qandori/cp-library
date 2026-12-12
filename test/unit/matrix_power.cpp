@@ -62,7 +62,25 @@ void modular() {
 	}
 }
 
+struct CountProducts : matrix_detail::FastMatrixArithmetic<unsigned> {
+	inline static int count;
+	static std::vector<unsigned> multiply(const std::vector<unsigned> &a, const std::vector<unsigned> &b, int n, int k, int m) {
+		++count;
+		return FastMatrixArithmetic::multiply(a, b, n, k, m);
+	}
+};
+
 int main() {
+	Matrix<unsigned, CountProducts> one(1);
+	one(0, 0) = 1;
+	for (std::uint64_t k : {0ULL, 1ULL, 2ULL, 13ULL, 64ULL, 1ULL << 63, ~0ULL}) {
+		CountProducts::count = 0;
+		assert(one.pow(k) == one);
+		assert(CountProducts::count == (k ? int(std::bit_width(k)) + std::popcount(k) - 2 : 0));
+	}
+	int calls = 0;
+	assert(one.pow(13, [&](auto &) { ++calls; }) == one);
+	assert(calls == 8);
 	static_assert(matrix_detail::prime_modulus(2));
 	static_assert(matrix_detail::prime_modulus(998244353));
 	static_assert(matrix_detail::prime_modulus(2147483647));

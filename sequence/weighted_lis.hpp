@@ -37,7 +37,7 @@ void sort_indices(std::vector<int> &order, Iterator first, Compare &compare) {
 		std::same_as<std::remove_cvref_t<std::iter_reference_t<Iterator>>, Key> &&
 		(std::same_as<Compare, std::less<>> || std::same_as<Compare, std::greater<>>)) {
 		if (order.size() >= 4096) {
-			if (first[order.size() - 1] < first[0]) std::reverse(order.begin(), order.end());
+			if (first[order.back()] < first[order.front()]) std::reverse(order.begin(), order.end());
 			constexpr int bits = sizeof(Key) <= 2 ? 8 : 11;
 			radix_sort_detail::sort_by_key<bits>(order, [&](int i) -> Key { return first[i]; });
 			if constexpr (std::same_as<Compare, std::greater<>>) std::reverse(order.begin(), order.end());
@@ -59,27 +59,46 @@ auto scan(const Range &a, const Weights &weights, Compare compare) {
 	if constexpr (Parents) result.parent.resize(n);
 	auto first = std::ranges::begin(a);
 	auto weight = std::ranges::begin(weights);
-	std::vector<int> order(n), ranks(n);
-	std::iota(order.begin(), order.end(), 0);
+	std::vector<int> order;
+	if constexpr (Values) {
+		order.resize(n);
+		std::iota(order.begin(), order.end(), 0);
+	} else {
+		order.reserve(n);
+		for (int i = 0; i < n; ++i) if (Weight{} < weight[i]) order.push_back(i);
+		if (order.empty()) return result;
+	}
 	sort_indices(order, first, compare);
+	std::vector<int> ranks(n, -1);
 	int count = 0;
-	for (int i = 0; i < n; ++i) {
+	for (int i = 0; i < int(order.size()); ++i) {
 		if (i && compare(first[order[i - 1]], first[order[i]])) ++count;
 		ranks[order[i]] = count;
 	}
-	struct Best { Weight value{}; int index = -1; };
-	std::vector<Best> tree(std::size_t(count) + 2);
+	std::vector<Weight> tree(std::size_t(count) + 2);
+	std::vector<int> ends;
+	if constexpr (Parents) ends.resize(tree.size(), -1);
 	for (int i = 0; i < n; ++i) {
-		Best previous;
-		for (unsigned r = unsigned(ranks[i]) + !Strict; r; r &= r - 1)
-			if (previous.value < tree[r].value) previous = tree[r];
-		Weight current = previous.value + weight[i];
+		if constexpr (!Values) if (ranks[i] < 0) continue;
+		Weight previous{};
+		int index = -1;
+		for (unsigned r = unsigned(ranks[i]) + !Strict; r; r &= r - 1) {
+			if (previous < tree[r]) {
+				previous = tree[r];
+				if constexpr (Parents) index = ends[r];
+			}
+		}
+		Weight current = previous + weight[i];
 		if constexpr (Values) result.values[i] = current;
-		if constexpr (Parents) result.parent[i] = previous.index;
-		if (result.value < current) result.value = current, result.last = i;
-		if (Weight{} < current)
-			for (std::size_t r = std::size_t(ranks[i]) + 1; r < tree.size(); r += r & -r)
-				if (tree[r].value < current) tree[r] = {current, i};
+		else if (result.value < current) result.value = current, result.last = i;
+		if constexpr (Parents) result.parent[i] = index;
+		if (i + 1 == n) break;
+		if constexpr (Values) if (!(previous < current)) continue;
+		for (std::size_t r = std::size_t(ranks[i]) + 1; r < tree.size(); r += r & -r) {
+			if (!(tree[r] < current)) break;
+			tree[r] = current;
+			if constexpr (Parents) ends[r] = i;
+		}
 	}
 	return result;
 }

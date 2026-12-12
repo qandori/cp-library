@@ -37,6 +37,17 @@ int main() {
 			for (int j = 0; j < m; ++j) expected[i + j] += a[i] * b[j];
 		require(a * b == expected && b * a == expected);
 	}
+	for (int n : {33, 64, 127, 512, 4097}) for (int m : {1, 2, 32, 33, 129}) {
+		fps a(n, mint::word(mint::mod())), b(n + 2), expected(2 * n + 1);
+		for (int i = 0; i < std::min(n, m); ++i) {
+			a[n - 1 - i] = rng();
+			b[i + 1] = rng();
+		}
+		for (int i = 0; i < std::min(n, m); ++i)
+			for (int j = 0; j < std::min(n, m); ++j) expected[n - i + j] += a[n - 1 - i] * b[j + 1];
+		require(a * b == expected && b * a == expected);
+		require(a * fps(n) == fps(2 * n - 1));
+	}
 	const fps empty;
 	for (int n : {33, 65, 256, 513, 4096, 32769, 131072}) {
 		fps a(n);

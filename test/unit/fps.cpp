@@ -232,6 +232,36 @@ void run() {
 int main() {
 	fps_scalar_return_test::run();
 	mt19937 random(123);
+	for (int n : {7, 63, 129, 257, 512}) {
+		for (int m : {1, 2, 5, 6, 65}) {
+			fps a(n / 2), b(m);
+			for (auto &x : a) x = random();
+			for (auto &x : b) x = random();
+			b[0] = 7;
+			for (int length : {m, n + m}) {
+				b.resize(length);
+				fps q = a.div_series(b, n);
+				assert(int(q.size()) == n);
+				for (int i = 0; i < n; ++i) {
+					mint sum = 0;
+					for (int j = 0; j <= i && j < m; ++j) sum += b[j] * q[i - j];
+					assert(sum == (i < int(a.size()) ? a[i] : mint(0)));
+				}
+			}
+		}
+		for (int shift : {1, n / 7, n / 3}) {
+			fps a(n), power(n);
+			power[0] = 1;
+			for (int i = shift; i < n; ++i) a[i] = random();
+			for (int k = 1; k <= 4; ++k) {
+				fps next(n);
+				for (int i = 0; i < n; ++i)
+					for (int j = 0; i + j < n; ++j) next[i + j] += power[i] * a[j];
+				power.swap(next);
+				assert(a.pow(k) == power);
+			}
+		}
+	}
 	for (int n : {1, 2, 3, 8, 31, 32, 63, 64, 127, 128, 257}) {
 		fps a(n), b(n), expected(2 * n - 1);
 		for (int i = 0; i < n; ++i) a[i] = random(), b[i] = random();

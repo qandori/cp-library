@@ -168,6 +168,22 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T>, priva
 		if (!deg) return {};
 		assert(!g.empty() && g[0] != T(0));
 		if (this->empty()) return F(deg);
+		int m = std::min<int>(deg, g.size());
+		while (m > 1 && g[m - 1] == T(0)) --m;
+		if (m <= 5) {
+			F r = pre(deg);
+			const T inv = g[0].inv();
+			r *= inv;
+			r.resize(deg);
+			if (m == 1) return r;
+			F h = g.pre(m);
+			h *= inv;
+			for (int i = 1; i < deg; ++i)
+				for (int j = 1; j < m && j <= i; ++j) r[i] -= h[j] * r[i - j];
+			return r;
+		}
+		if ((*this)[0] == T(1) && std::all_of(begin() + 1, begin() + std::min<int>(size(), deg), [](T x) { return x == T(0); }))
+			return g.inv(deg);
 #if CP_GCC_LINUX64
 		if constexpr (std::is_same_v<T, mint>) {
 			if (deg >= 129 && deg <= (1 << 23) && g.size() >= 64 && NTT::vectorized()) {
@@ -470,8 +486,17 @@ struct [[nodiscard, gnu::warn_unused]] FormalPowerSeries : std::vector<T>, priva
 				}
 			}
 			if (k <= 4) {
-				F square = multiply(*this, *this).pre(n);
-				return k == 2 ? square : multiply(square, k == 3 ? *this : square).pre(n);
+				F part;
+				if (first) part.assign(begin() + first, begin() + first + len);
+				const F &f = first ? part : *this;
+				F r = multiply(f, f);
+				r.resize(len);
+				if (k > 2) {
+					r = multiply(r, k == 3 ? f : r);
+					r.resize(len);
+				}
+				if (shift) r.insert(r.begin(), shift, T(0));
+				return r;
 			}
 
 #if CP_GCC_LINUX64

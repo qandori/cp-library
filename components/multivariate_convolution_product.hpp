@@ -28,9 +28,7 @@ struct Product {
 				borrowed = output.data() + offset;
 				plan = std::make_unique<fps_detail::multiply_detail::Product>(a.size(), b.size(), reinterpret_cast<fps_detail::Word *>(borrowed));
 			}
-			copy_input_mint(a, borrowed);
-			copy_input(b, plan->b(), len);
-			plan->multiply();
+			plan->multiply(a, b, fps_detail::blocked_poly::Half::kBoth);
 			return {borrowed, a.size() + b.size() - 1};
 		}
 #endif

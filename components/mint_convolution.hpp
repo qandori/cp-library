@@ -24,8 +24,9 @@ inline std::vector<mint> multiply(const std::vector<mint> &a, const std::vector<
 		std::vector<mint> result(a.size() + b.size() - 1);
 		const auto &small = a.size() < b.size() ? a : b;
 		const auto &large = a.size() < b.size() ? b : a;
-		for (int j = 0; j < static_cast<int>(small.size()); ++j)
-			NTT::add_scaled(words(result) + j, input(large), large.size(), small[j].val());
+		if (small.size() == 1) NTT::scale_copy(words(result), input(large), large.size(), small[0].val());
+		else for (int j = 0; j < static_cast<int>(small.size()); ++j)
+			if (small[j] != 0) NTT::add_scaled(words(result) + j, input(large), large.size(), small[j].val());
 		return result;
 	}
 	int n = 1, size = a.size() + b.size() - 1;

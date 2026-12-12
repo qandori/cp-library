@@ -64,32 +64,6 @@ private:
 };
 }
 using Product = ntt::Convolution;
-inline void copy_input(const std::vector<mint> &in, Word *out, size_t len) {
-	size_t i = 0;
-	const auto p = _mm256_set1_epi32(mint::mod());
-	for (; i + 8 <= in.size(); i += 8) {
-		const auto x = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(in.data() + i));
-		_mm256_store_si256(reinterpret_cast<__m256i *>(out + i), _mm256_min_epu32(x, _mm256_sub_epi32(x, p)));
-	}
-	for (; i < in.size(); ++i) out[i] = std::min(in[i].v, in[i].v - mint::mod());
-	std::fill(out + i, out + (i <= len / 2 ? len / 2 : len), 0);
-	std::fill(out + len, out + len + 16, 0);
-}
-
-
-inline void copy_input_mint(const std::vector<mint>& in, mint* out) {
-	static_assert(sizeof(mint) == sizeof(Word) && std::is_trivially_copyable_v<mint>);
-	size_t i = 0;
-	const auto p = _mm256_set1_epi32(mint::mod());
-	for (; i + 8 <= in.size(); i += 8) {
-		__m256i x;
-		std::memcpy(&x, in.data() + i, sizeof(x));
-		x = _mm256_min_epu32(x, _mm256_sub_epi32(x, p));
-		std::memcpy(static_cast<void*>(out + i), &x, sizeof(x));
-	}
-	for (; i < in.size(); ++i) out[i] = mint::word(std::min(in[i].v, in[i].v - mint::mod()));
-}
-
 template <class Plan>
 inline std::vector<mint> cyclic_prefix(std::span<const mint> a, std::span<const mint> b, size_t len,
 		size_t count, size_t capacity) {
@@ -132,26 +106,22 @@ inline std::vector<mint> run_borrowed_as(std::span<const mint> a, std::span<cons
 	return result;
 }
 
-template <class Plan>
-inline std::vector<mint> run(const std::vector<mint> &a, const std::vector<mint> &b) {
-	Plan plan(a.size(), b.size());
-	const auto len = size_t(1) << std::max(6, int(std::bit_width(a.size() + b.size() - 2)));
-	copy_input(a, plan.a(), len);
-	copy_input(b, plan.b(), len);
-	const auto *p = plan.multiply();
-	std::vector<mint> result;
-	const size_t size = a.size() + b.size() - 1;
-	prepare_fps_output(result, size);
-	append_fps_words<true>(result, p, size);
-	return result;
-}
-
-
 inline std::vector<mint> multiply(const std::vector<mint>& a, const std::vector<mint>& b) {
 	assert(!a.empty() && !b.empty() && a.size() + b.size() - 1 <= (1 << 23));
 	if (constant::fits(a, b)) return constant::multiply(a, b);
-	if (unbalanced::fits(a.size(), b.size())) return unbalanced::multiply(a, b);
-	return run_borrowed_as<ntt::Convolution>(a, b);
+	const size_t size = a.size() + b.size() - 1;
+	size_t shift = 0;
+	auto trim = [&](std::span<const mint> x) {
+		while (!x.empty() && x.back() == 0) x = x.first(x.size() - 1);
+		while (!x.empty() && x.front() == 0) x = x.subspan(1), ++shift;
+		return x;
+	};
+	auto x = trim(a), y = trim(b);
+	if (x.empty() || y.empty()) return std::vector<mint>(size);
+	auto result = unbalanced::fits(x.size(), y.size()) ? unbalanced::multiply(x, y) : run_borrowed_as<Product>(x, y);
+	if (shift) result.insert(result.begin(), shift, mint(0));
+	result.resize(size);
+	return result;
 }
 }
 #pragma GCC pop_options

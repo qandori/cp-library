@@ -1,4 +1,4 @@
-#include "components/fps_convolution.hpp"
+#include "test/fixtures/fps_convolution_reference.hpp"
 #include <cstdlib>
 #include <random>
 #include <new>

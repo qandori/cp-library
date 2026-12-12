@@ -11,6 +11,7 @@
 #include <utility>
 #include <vector>
 
+namespace mint_detail { struct Mint; }
 namespace matrix_detail {
 template <class T>
 inline constexpr bool integer = std::is_integral_v<T> || std::is_same_v<T, __int128_t> || std::is_same_v<T, __uint128_t>;
@@ -33,7 +34,10 @@ Elimination<Ops> eliminate(std::vector<typename Ops::V> &a, int h, int stride, i
 		int p = -1;
 		for (int i = rank; i < h; ++i) {
 			V x = a[std::size_t(i) * stride + col];
-			if (!Ops::zero(x, eps) && (p < 0 || Ops::better(x, a[std::size_t(p) * stride + col]))) p = i;
+			if (!Ops::zero(x, eps) && (p < 0 || Ops::better(x, a[std::size_t(p) * stride + col]))) {
+				p = i;
+				if constexpr (!std::is_floating_point_v<V>) break;
+			}
 		}
 		if (p < 0) continue;
 		V *row = a.data() + std::size_t(rank) * stride;
@@ -98,6 +102,15 @@ template <class T>
 template <class T>
 std::vector<T> basic_multiply(const std::vector<T> &a, const std::vector<T> &b, int n, int inner, int m) {
 	std::vector<T> c(std::size_t(n) * m, T(0));
+	if (!m || !inner) return c;
+	if constexpr (std::is_same_v<T, mint_detail::Mint>) if (m == 1) {
+		for (int i = 0; i < n; ++i) {
+			__uint128_t sum = 0;
+			for (int k = 0; k < inner; ++k) sum += std::uint64_t(a[std::size_t(i) * inner + k].v) * b[k].v;
+			c[i] = T::word(T::reduce(sum % T::mod()));
+		}
+		return c;
+	}
 	for (int i = 0; i < n; ++i) for (int k = 0; k < inner; ++k) {
 		const T &x = a[std::size_t(i) * inner + k];
 		for (int j = 0; j < m; ++j) c[std::size_t(i) * m + j] += x * b[std::size_t(k) * m + j];

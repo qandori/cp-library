@@ -59,6 +59,24 @@ void field_operations(const Matrix<T> &a, const LightMatrix<T> &b) {
 
 int main() {
 	std::mt19937 random(1821);
+	for (int k : {3, 4, 5, 8, 16, 17, 129, 1025}) for (int m : {1, 7, 8, 15, 16, 17, 31, 32, 33}) {
+		Matrix<mint> a(9, k), b(k, m), expected(9, m);
+		LightMatrix<mint> x(9, k), y(k, m);
+		std::vector<mint> v(k), result(9);
+		auto word = [&](int i) { return mint::word(i ? random() % (2 * mint::mod()) : 2 * mint::mod() - 1); };
+		for (int t = 0; t < k; ++t) {
+			for (int j = 0; j < m; ++j) b(t, j) = y(t, j) = word(j);
+			v[t] = b(t, 0);
+			for (int i = 0; i < 9; ++i) {
+				a(i, t) = x(i, t) = word(i);
+				for (int j = 0; j < m; ++j) expected(i, j) += a(i, t) * b(t, j);
+				result[i] += a(i, t) * v[t];
+			}
+		}
+		same(a * b, expected);
+		same(x * y, expected);
+		assert(a * v == result && x * v == result);
+	}
 	for (const auto &[n, m] : std::array<std::array<int, 2>, 12>{
 		std::array{0, 0}, {0, 3}, {3, 0}, {1, 1}, {1, 5}, {5, 1},
 		{2, 2}, {3, 5}, {5, 3}, {5, 5}, {7, 8}, {8, 8}}) {

@@ -25,11 +25,11 @@ struct ModularElimination {
 		}
 	}
 
+	static constexpr V negative_inverse = [] { V v = Ops::mod; for (int i = 0; i < 4; ++i) v *= 2 - Ops::mod * v; return V(0) - v; }();
 	static constexpr int batch = int(std::min<std::uint64_t>(8, (std::numeric_limits<std::int64_t>::max() - (Ops::mod - 1)) / (std::uint64_t(Ops::mod - 1) * (Ops::mod - 1))));
 #if CP_GNU_X86
 #if CP_LIBRARY_AVX512
 	__attribute__((target("avx512f,avx512dq"))) static __m512i reduce512(__m512i sum) {
-		constexpr V negative_inverse = [] { V v = Ops::mod; for (int i = 0; i < 4; ++i) v *= 2 - Ops::mod * v; return V(0) - v; }();
 		sum = _mm512_add_epi64(sum, _mm512_mul_epu32(_mm512_mul_epu32(sum, _mm512_set1_epi32(negative_inverse)), _mm512_set1_epi32(Ops::mod)));
 		sum = _mm512_srli_epi64(sum, 32);
 		for (int i = 0; i < 2; ++i) sum = _mm512_min_epu32(sum, _mm512_sub_epi32(sum, _mm512_set1_epi32(Ops::mod)));
@@ -60,7 +60,6 @@ struct ModularElimination {
 	}
 #endif
 	__attribute__((target("avx2"))) static __m256i reduce256(__m256i sum) {
-		constexpr V negative_inverse = [] { V v = Ops::mod; for (int i = 0; i < 4; ++i) v *= 2 - Ops::mod * v; return V(0) - v; }();
 		sum = _mm256_add_epi64(sum, _mm256_mul_epu32(_mm256_mul_epu32(sum, _mm256_set1_epi32(negative_inverse)), _mm256_set1_epi32(Ops::mod)));
 		sum = _mm256_srli_epi64(sum, 32);
 		for (int i = 0; i < 2; ++i) sum = _mm256_min_epu32(sum, _mm256_sub_epi32(sum, _mm256_set1_epi32(Ops::mod)));
@@ -122,7 +121,6 @@ struct ModularElimination {
 		int rank = 0;
 		for (int first = 0; first < columns && rank < h; first += batch) {
 			int end = std::min(columns, first + batch), start = rank;
-			for (int i = rank; i < h; ++i) factors[i].fill(0);
 			for (int col = first; col < end && rank < h; ++col) {
 				int p = rank;
 				while (p < h && !a[std::size_t(p) * stride + col]) ++p;

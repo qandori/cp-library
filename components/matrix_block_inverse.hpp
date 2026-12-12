@@ -10,8 +10,9 @@ template <class T>
 struct GaussianMatrixArithmetic {
 	static constexpr bool modular = small_modint<T>;
 	template <class Ops>
-	static auto eliminate(std::vector<typename Ops::V> &a, int h, int stride, int columns, bool reduced, long double) {
-		return ModularElimination<Ops>::run(a, h, stride, columns, reduced);
+	static auto eliminate(std::vector<typename Ops::V> &a, int h, int stride, int columns, bool reduced, long double eps) {
+		if constexpr (modular) if (h >= 32 && columns >= 32) return ModularElimination<Ops>::run(a, h, stride, columns, reduced);
+		return matrix_detail::eliminate<Ops, modular>(a, h, stride, columns, reduced, eps);
 	}
 	template <class F>
 	static auto field(std::vector<T> &a, F &&f) { return matrix_detail::field(a, std::forward<F>(f)); }
@@ -34,24 +35,20 @@ std::optional<std::pair<T, std::vector<T>>> block_inverse(const std::vector<T> &
 		for (int i = 0; i < rows; ++i) std::copy_n(a.data() + std::size_t(r + i) * n + c, cols, block.data() + std::size_t(i) * cols);
 		return block;
 	};
-	auto solve = [](const std::vector<T> &block, int size, bool adjugate) {
-		if (auto fast = block_inverse(block, size, adjugate)) return std::move(*fast);
-		Matrix<T, GaussianMatrixArithmetic<T>> matrix(size);
-		std::copy(block.begin(), block.end(), matrix.data());
-		if (adjugate) {
-			auto result = matrix.adjugate();
-			return std::pair{matrix.det(), std::vector<T>(result.data(), result.data() + block.size())};
-		}
-		auto result = matrix.inverse();
-		if (!result) return std::pair{T(0), std::vector<T>{}};
-		return std::pair{matrix.det(), std::vector<T>(result->data(), result->data() + block.size())};
+	auto solve = [](std::vector<T> block, int size, bool adj) {
+		if (auto fast = block_inverse(block, size, adj)) return std::move(*fast);
+		Matrix<T, GaussianMatrixArithmetic<T>> m;
+		m.h = m.w = size;
+		m.a = std::move(block);
+		auto [det, res] = adj ? m.template gaussian<true>(0) : m.template gaussian<false>(0);
+		return std::pair{det, std::move(res.a)};
 	};
 	auto [da, ai] = solve(extract(0, 0, h, h), h, false);
 	if (ai.empty()) return std::nullopt;
 	auto b = extract(0, h, h, k), c = extract(h, 0, k, h), d = extract(h, h, k, k);
 	auto v = multiply(c, ai, k, h, h), vb = multiply(v, b, k, h, k);
 	for (std::size_t i = 0; i < d.size(); ++i) d[i] -= vb[i];
-	auto [ds, si] = solve(d, k, adjugate);
+	auto [ds, si] = solve(std::move(d), k, adjugate);
 	if (si.empty()) return std::pair{T(0), std::vector<T>{}};
 	auto u = multiply(ai, b, h, h, k);
 	auto r = multiply(u, si, h, k, k), t = multiply(si, v, k, k, h);

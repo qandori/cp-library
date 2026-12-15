@@ -56,24 +56,43 @@ class LiChaoTree {
 		}
 	}
 	template <class V>
-	void insert_segment(int k, int l, int r, int ql, int qr, Line f) {
-		if (ql <= l && r <= qr) {
-			insert<V>(k, l, r - l, f);
-			return;
-		}
-		if (state[k] & 1) {
-			const Line &g = lines[k];
-			if (f.a == g.a) {
-				if (!better(f.b, g.b)) return;
-			} else {
-				int edge = better(f.a, g.a) ? std::min(r, qr) - 1 : std::max(l, ql);
-				if (!better(f.template eval<V>(xs[edge]), g.template eval<V>(xs[edge]))) return;
+	void insert_segment(int l, int r, Line f) {
+		auto expand = [&](int k, int first, int last) {
+			if (!(state[k] & 1)) {
+				state[k] = 2;
+				return true;
 			}
+			const Line &g = lines[k];
+			if (f.a == g.a) return better(f.b, g.b);
+			int edge = better(f.a, g.a) ? last - 1 : first;
+			return better(f.template eval<V>(xs[edge]), g.template eval<V>(xs[edge]));
+		};
+		int k = 1, lo = 0, hi = base;
+		for (;;) {
+			if (l == lo && r == hi) return insert<V>(k, lo, hi - lo, f);
+			if (!expand(k, l, r)) return;
+			int mid = (lo + hi) >> 1;
+			if (r <= mid) k *= 2, hi = mid;
+			else if (mid <= l) k = k * 2 + 1, lo = mid;
+			else break;
 		}
-		state[k] |= 2;
-		int m = (l + r) >> 1;
-		if (ql < m) insert_segment<V>(k * 2, l, m, ql, qr, f);
-		if (m < qr) insert_segment<V>(k * 2 + 1, m, r, ql, qr, f);
+		auto side = [&]<bool left>(int node, int a, int b) {
+			while (left ? l != a : r != b) {
+				if (!expand(node, left ? l : a, left ? b : r)) return;
+				int mid = (a + b) >> 1;
+				if (left ? l < mid : r <= mid) {
+					if constexpr (left) insert<V>(node * 2 + 1, mid, b - mid, f);
+					node *= 2, b = mid;
+				} else {
+					if constexpr (!left) insert<V>(node * 2, a, mid - a, f);
+					node = node * 2 + 1, a = mid;
+				}
+			}
+			insert<V>(node, a, b - a, f);
+		};
+		int mid = (lo + hi) >> 1;
+		side.template operator()<true>(k * 2, lo, mid);
+		side.template operator()<false>(k * 2 + 1, mid, hi);
 	}
 
 	void check(Line f, int l, int r) {
@@ -165,7 +184,7 @@ class LiChaoTree {
 		if (l < r) {
 			Line f{a, b};
 			check(f, l, r);
-			dispatch([&]<class V>() { insert_segment<V>(1, 0, base, l, r == n ? base : r, f); });
+			dispatch([&]<class V>() { insert_segment<V>(l, r == n ? base : r, f); });
 		}
 	}
 	void add_segment(T l, T r, T a, T b) {

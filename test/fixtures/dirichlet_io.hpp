@@ -14,7 +14,7 @@
 
 class DirichletInput {
 	fast_io_detail::ResidueInput input;
-	static constexpr std::size_t block = 1 << 15;
+	static constexpr std::size_t block = 1 << 17;
 	alignas(64) unsigned buffer[block];
 	std::size_t remaining = 0, pos = 0, end = 0;
 	void refill() {

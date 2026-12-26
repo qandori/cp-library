@@ -71,7 +71,8 @@ int main() {
 		compare(n, random, StaticModint<12>(5));
 	}
 	for (std::uint64_t n : {16383ULL, 16384ULL, 16385ULL, 65535ULL, 65536ULL, 65537ULL,
-							4096ULL * 4097 - 1, 4096ULL * 4097, 1000000007ULL}) compare_tables(n, random);
+							1404ULL * 1404, 1405ULL * 1405, 4096ULL * 4097 - 1, 4096ULL * 4097,
+							8193ULL * 8194 - 1, 8193ULL * 8194, 1000000007ULL}) compare_tables(n, random);
 	DirichletPrefixSums<long long> sums(10);
 	const std::vector<long long> one{1, 2, 3, 5, 10}, divisors{1, 3, 5, 10, 27}, mobius{1, 0, -1, -2, -1};
 	assert(sums.convolution(one, one) == divisors);

@@ -2,8 +2,12 @@
 #include "../convolution/convolution_large.hpp"
 #include "../components/fast_io_residue_input.hpp"
 #include "../components/fast_io_residues.hpp"
+#include "fixtures/convolution_large_io.hpp"
 
 int main() {
+#if CP_GCC_LINUX64
+	if (convolution_large_io::run()) return 0;
+#endif
 	std::vector<std::uint32_t> a, b;
 	{
 		fast_io_detail::ResidueInput input;

@@ -601,6 +601,7 @@
 | `components/convolution_mod_mixed.hpp` | FFT と NTT を併用する畳み込み | [使い方](docs/convolution_mod_mixed.md) |
 | `components/ntt_mod_lazy.hpp` | 剰余の正規化を遅らせるブロック変換 | [使い方](docs/ntt_mod_lazy.md) |
 | `components/ntt_mod_blocked.hpp` | 任意法畳み込みのブロック変換 | [使い方](docs/ntt_mod_blocked.md) |
+| `components/ntt_mod_998244353.hpp` | 大規模な畳み込み用の NTT（998244353） | [使い方](docs/ntt_mod_998244353.md) |
 | `components/ntt_mod_2_64.hpp` | mod 2^64 の畳み込み用 NTT | [使い方](docs/ntt_mod_2_64.md) |
 | `components/convolution_mod_2_64_crt.hpp` | mod 2^64 の畳み込みの係数復元 | [使い方](docs/convolution_mod_2_64_crt.md) |
 | `components/convolution_dispatch.hpp` | 畳み込みの型別振り分け | [使い方](docs/convolution_dispatch.md) |

@@ -2,6 +2,7 @@
 #define CONVOLUTION_LARGE_HPP
 
 #include "convolution_ntt.hpp"
+#include "../components/ntt_mod_998244353.hpp"
 
 namespace convolution_large_detail {
 using Word = std::uint32_t;
@@ -11,6 +12,11 @@ std::vector<Word> multiply(const std::vector<T> &a, const std::vector<T> &b) {
 	constexpr auto limit = convolution_mod_detail::ntt_limit<Mod>;
 	const auto small = std::min(a.size(), b.size()), large = std::max(a.size(), b.size());
 	const auto shape = ntt_mod_detail::ConvolutionShape(small, large);
+#if CP_GCC_LINUX64
+	if constexpr (Mod == 998244353 && Backend::accelerated)
+		if (small > ntt_mod_detail::naive_limit && &a != &b && ntt_mod_detail::large998::enabled(shape))
+			return ntt_mod_detail::large998::multiply(a, b, shape);
+#endif
 	if (small <= ntt_mod_detail::naive_limit || shape.n <= limit)
 		return convolution_mod_detail::multiply_as<Backend, Mod, Root>(a, b);
 	if constexpr (Backend::accelerated && Mod < (Word(1) << 30))

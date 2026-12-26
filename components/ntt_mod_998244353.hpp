@@ -17,7 +17,7 @@ inline bool enabled(const ConvolutionShape &shape) {
 }
 
 #pragma GCC push_options
-#pragma GCC optimize("O3,no-unroll-loops,schedule-insns,sched-pressure")
+#pragma GCC optimize("O3,no-unroll-loops,schedule-insns,sched-pressure,no-expensive-optimizations")
 _Pragma("GCC target(\"avx2\")")
 
 using U = unsigned;
@@ -328,22 +328,24 @@ struct Engine {
 	template <bool first_block>
 	[[gnu::noipa]] void leaves(U *__restrict__ a, U *__restrict__ b, std::size_t n, std::size_t k) const {
 		constexpr int m = 2;
-		U mask = k ? (std::bit_floor(k) - 1) : 0;
+		const Factor *table = r;
+		std::size_t reversed = k ? (k ^ (std::bit_floor(k) - 1)) : 0;
 		for (std::size_t h = 0; h < n; h += m * 32) {
-			auto rev = [&](std::size_t i) {
-				if constexpr (first_block) return g(i);
-				std::size_t z = i ^ mask;
-				return Node{r[z], r[2 * z + 1], r[2 * z]};
+			auto rev = [&](std::size_t j) {
+				if constexpr (first_block) return g(k + j);
+				std::size_t z = reversed - j;
+				return Node{table[z], table[2 * z + 1], table[2 * z]};
 			};
 			Block<m> t;
 
 #pragma GCC unroll 2
-			for (int j = 0; j < m; ++j) t.pack(j, a + h + 32 * j, b + h + 32 * j, f(k + j), rev(k + j));
+			for (int j = 0; j < m; ++j) t.pack(j, a + h + 32 * j, b + h + 32 * j, f(k + j), rev(j));
 
 			asm volatile("" : "+m"(t.temp));
 #pragma GCC unroll 2
-			for (int j = 0; j < m; ++j) t.finish(j, a + h + 32 * j, f(k + j), rev(k + j));
+			for (int j = 0; j < m; ++j) t.finish(j, a + h + 32 * j, f(k + j), rev(j));
 			k += m;
+			if constexpr (!first_block) reversed -= m;
 		}
 	}
 	template <U n, bool rev> [[gnu::noipa]] void series(U *a, U *b, U k) const {

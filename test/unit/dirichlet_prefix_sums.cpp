@@ -38,6 +38,29 @@ void compare(int n, std::mt19937& random, T first) {
 	assert(sums.inverse(a) == table(inv));
 }
 
+void compare_tables(std::uint64_t n, std::mt19937 &random) {
+	using Other = StaticModint<mint::mod()>;
+	DirichletPrefixSums<mint> sums(n);
+	DirichletPrefixSums<Other> reference(n);
+	std::vector<mint> f(sums.size()), g(f.size());
+	std::vector<Other> a(f.size()), b(f.size());
+	for (std::size_t i = 0; i < f.size(); ++i) {
+		unsigned x = i % 5 ? random() % mint::mod() : mint::mod() - 1;
+		unsigned y = i % 7 ? random() % mint::mod() : 0;
+		f[i] = mint::raw(x) + mint::word(mint::mod());
+		g[i] = mint::raw(y);
+		a[i] = x;
+		b[i] = y;
+	}
+	auto check = [&](const auto &actual, const auto &expected) {
+		assert(actual.size() == expected.size());
+		for (std::size_t i = 0; i < actual.size(); ++i) assert(actual[i].val() == expected[i].val());
+	};
+	check(sums.convolution(f, g), reference.convolution(a, b));
+	check(sums.inverse(f), reference.inverse(a));
+	check(sums.convolution(f, f), reference.convolution(a, a));
+}
+
 int main() {
 	const DirichletPrefixSums<mint> empty;
 	assert(empty.size() == 0 && empty.quotients().empty());
@@ -47,6 +70,8 @@ int main() {
 		compare(n, random, mint::raw(1 + random() % (mint::mod() - 1)));
 		compare(n, random, StaticModint<12>(5));
 	}
+	for (std::uint64_t n : {16383ULL, 16384ULL, 16385ULL, 65535ULL, 65536ULL, 65537ULL,
+							4096ULL * 4097 - 1, 4096ULL * 4097, 1000000007ULL}) compare_tables(n, random);
 	DirichletPrefixSums<long long> sums(10);
 	const std::vector<long long> one{1, 2, 3, 5, 10}, divisors{1, 3, 5, 10, 27}, mobius{1, 0, -1, -2, -1};
 	assert(sums.convolution(one, one) == divisors);

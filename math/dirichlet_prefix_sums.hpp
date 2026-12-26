@@ -2,6 +2,7 @@
 #define DIRICHLET_PREFIX_SUMS_HPP
 
 #include "../components/floor_quotients.hpp"
+#include "../components/dirichlet_mint.hpp"
 #include "mint.hpp"
 #include <algorithm>
 #include "../components/assert.hpp"
@@ -32,7 +33,6 @@ class DirichletPrefixSums {
 
 	template <bool Inverse, bool Fast>
 	Table compute(const Table& f, const Table& other) const {
-		assert(f.size() == size() && other.size() == size());
 		if (size() == 0) return {};
 		const U n = max_n(), root = points.root(), large = points.large_size();
 		Table result(size());
@@ -101,6 +101,11 @@ class DirichletPrefixSums {
 	}
 	template <bool Inverse>
 	Table run(const Table& f, const Table& g) const {
+		assert(f.size() == size() && g.size() == size());
+#if defined(__AVX2__) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+		if constexpr (std::is_same_v<T, mint>)
+			if (max_n() != 0 && max_n() <= (U(1) << 40)) return dirichlet_detail::Products::run<Inverse>(points, f, g);
+#endif
 		if (max_n() <= (U(1) << 42)) return compute<Inverse, true>(f, g);
 		return compute<Inverse, false>(f, g);
 	}

@@ -128,6 +128,10 @@ class FloorQuotients {
 };
 
 
+#line 1 "components/dirichlet_mint.hpp"
+
+
+
 #line 1 "math/mint.hpp"
 
 
@@ -287,9 +291,442 @@ using mint = mint_detail::Mint;
 using fps_mint = mint;
 
 
-#line 6 "math/dirichlet_prefix_sums.hpp"
+#line 1 "components/fps_output.hpp"
+
+
+
+#line 1 "components/mint_arithmetic.hpp"
+
+
+
+#line 1 "components/mint_simd.hpp"
+
+
+
+#line 5 "components/mint_simd.hpp"
+#if CP_X86
+#include <immintrin.h>
+#endif
+
+namespace mint_detail {
+struct SimdOps {
+	typedef unsigned int U __attribute__((may_alias));
+	static constexpr U mod = 998244353, twice = 2 * mod;
+#if CP_X86
+	static bool vectorized() {
+#if defined(__AVX2__)
+		return true;
+#else
+		static const bool available = __builtin_cpu_supports("avx2");
+		return available;
+#endif
+	}
+	using I8 = __m256i;
+	[[gnu::target("avx2")]] static I8 load8(const U *a) {
+		return _mm256_loadu_si256(reinterpret_cast<const I8 *>(a));
+	}
+	[[gnu::target("avx2")]] static void store8(U *a, I8 x) {
+		_mm256_storeu_si256(reinterpret_cast<I8 *>(a), x);
+	}
+	__attribute__((target("avx2"), always_inline)) static inline I8 reduce8(I8 x, I8 y) {
+		I8 r = _mm256_set1_epi32(998244351), p = _mm256_set1_epi32(mod);
+		x = _mm256_add_epi64(x, _mm256_mul_epu32(_mm256_mul_epu32(x, r), p));
+		y = _mm256_add_epi64(y, _mm256_mul_epu32(_mm256_mul_epu32(y, r), p));
+		return _mm256_blend_epi32(_mm256_srli_epi64(x, 32), y, 0xaa);
+	}
+	[[gnu::target("avx2")]] static I8 mul8(I8 a, I8 b) {
+		return reduce8(_mm256_mul_epu32(a, b), _mm256_mul_epu32(_mm256_srli_epi64(a, 32), _mm256_srli_epi64(b, 32)));
+	}
+	[[gnu::target("avx2")]] static I8 add8(I8 a, I8 b) {
+		I8 x = _mm256_add_epi32(a, b);
+		return _mm256_min_epu32(x, _mm256_sub_epi32(x, _mm256_set1_epi32(twice)));
+	}
+#endif
+};
+}
+
+
+#line 5 "components/mint_arithmetic.hpp"
+
+#if CP_GCC_X86
+#pragma GCC push_options
+#pragma GCC optimize("O3")
+#endif
+
+namespace mint_detail {
+struct Ops : SimdOps {
+	using T = mint;
+	static constexpr U one = 301989884;
+	static U reduce(unsigned long long x) { return T::reduce(x); }
+	static U mul(U a, U b) { return reduce((unsigned long long)a * b); }
+	static U add(U a, U b) {
+		U c = a + b;
+		return c < twice ? c : c - twice;
+	}
+	static U sub(U a, U b) {
+		U c = a - b;
+		return c < twice ? c : c + twice;
+	}
+	static U in(U a) { return mul(a, 932051910); }
+	static U out(U a) {
+		a = reduce(a);
+		return a < mod ? a : a - mod;
+	}
+	static U quotient(U r) { return ((unsigned long long)r << 32) / mod; }
+	static U fixed_mul(U a, U r, U q) {
+		return a * r - U(((unsigned long long)a * q) >> 32) * mod;
+	}
+
+#if CP_X86
+	__attribute__((target("avx2"))) static I8 fixed_mul8(I8 a, I8 r, I8 q) {
+		I8 x = _mm256_srli_epi64(_mm256_mul_epu32(a, q), 32);
+		I8 y = _mm256_mul_epu32(_mm256_srli_epi64(a, 32), q);
+		I8 t = _mm256_blend_epi32(x, y, 0xaa);
+		return _mm256_sub_epi32(_mm256_mullo_epi32(a, r),
+								_mm256_mullo_epi32(t, _mm256_set1_epi32(mod)));
+	}
+	__attribute__((target("avx2"))) static I8 fixed_even8(I8 a, I8 r, I8 q) {
+		I8 t = _mm256_srli_epi64(_mm256_mul_epu32(a, q), 32);
+		return _mm256_sub_epi64(_mm256_mul_epu32(a, r),
+								_mm256_mul_epu32(t, _mm256_set1_epi32(mod)));
+	}
+	__attribute__((target("avx2"))) static I8 sub8(I8 a, I8 b) {
+		I8 x = _mm256_sub_epi32(a, b);
+		return _mm256_min_epu32(x, _mm256_add_epi32(x, _mm256_set1_epi32(twice)));
+	}
+
+#endif
+};
+}
+
+#if CP_GCC_X86
+#pragma GCC pop_options
+#endif
+
+
+#line 5 "components/fps_output.hpp"
+#include <array>
+#include <cstring>
+#line 8 "components/fps_output.hpp"
+#include <stdexcept>
+#line 11 "components/fps_output.hpp"
+
+#if CP_GCC_LINUX64
+#include <immintrin.h>
+#include <sys/mman.h>
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+
+namespace fps_detail {
+
+inline void prepare_fps_output(std::vector<mint> &out, std::size_t n) {
+	if (n <= out.capacity()) return;
+	out.reserve(n);
+	if (n - out.size() < (1u << 17)) return;
+	const auto first = reinterpret_cast<std::uintptr_t>(out.data() + out.size());
+	const auto end = reinterpret_cast<std::uintptr_t>(out.data() + n);
+	[[maybe_unused]] const auto advise = [first, end](std::uintptr_t alignment, int advice) {
+		const auto lo = (first + alignment - 1) & ~(alignment - 1), hi = end & ~(alignment - 1);
+		if (lo < hi) static_cast<void>(madvise(reinterpret_cast<void *>(lo), hi - lo, advice));
+	};
+#if defined(MADV_HUGEPAGE)
+	advise(2u * 1024 * 1024, MADV_HUGEPAGE);
+#endif
+#if defined(MADV_POPULATE_WRITE)
+	advise(4096, MADV_POPULATE_WRITE);
+#endif
+}
+
+template <bool montgomery>
+inline void append_fps_words(std::vector<mint> &out, const unsigned *in, std::size_t n) {
+	static_assert(sizeof(mint) == sizeof(unsigned) && std::is_trivially_copyable_v<mint>);
+	if (n == 0) return;
+	if (n > out.max_size() - out.size()) throw std::length_error("fps output");
+	prepare_fps_output(out, out.size() + n);
+	std::array<mint, 64> batch;
+	std::size_t i = 0;
+	for (; i + 64 <= n; i += 64) {
+		if constexpr (montgomery) std::memcpy(static_cast<void *>(batch.data()), in + i, sizeof(batch));
+		else {
+#pragma GCC unroll 8
+			for (int j = 0; j < 64; j += 8) {
+				const auto x = mint_detail::Ops::mul8(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(in + i + j)), _mm256_set1_epi32(932051910u));
+				std::memcpy(static_cast<void *>(batch.data() + j), &x, sizeof(x));
+			}
+		}
+		out.insert(out.end(), batch.begin(), batch.end());
+	}
+	for (; i < n; ++i) {
+		if constexpr (montgomery) out.emplace_back(mint::word(in[i]));
+		else out.emplace_back(mint::raw(in[i]));
+	}
+}
+}
+#pragma GCC pop_options
+#endif
+
+#line 7 "components/dirichlet_mint.hpp"
 #include <algorithm>
-#line 12 "math/dirichlet_prefix_sums.hpp"
+#include <bit>
+#line 12 "components/dirichlet_mint.hpp"
+#include <memory>
+#line 14 "components/dirichlet_mint.hpp"
+
+#if defined(__AVX2__) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include <immintrin.h>
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC push_options
+#pragma GCC optimize("O3")
+#endif
+
+namespace dirichlet_detail {
+class Products {
+	using U = std::uint32_t;
+	using W = std::uint64_t;
+	using V = __m256i;
+	using Table = std::vector<mint>;
+	static constexpr U mod = mint::mod();
+	static constexpr W square = W(mod) * mod;
+	static constexpr W multiple = (W(2) * mod) << 32;
+	static_assert(8 * square < multiple && multiple < W(1) << 63);
+	struct alignas(16) Entry { W prefix, change; };
+	struct Row { W value; int begin, end; };
+
+	static U norm(mint a) { return std::min(a.v, a.v - mod); }
+	static W pair(U f, U g) { return W(f) + (W(g) << 32); }
+	static W diagonal(W x) { return U(x) * (x >> 32); }
+	static W dot(W x, W y) { return U(x) * (y >> 32) + U(y) * (x >> 32); }
+	static U difference(U x, U y) { return std::min(x - y, x + mod - y); }
+	static W fold(W x) { return std::min(x, x - multiple); }
+	static mint convert(W x) {
+		U y = mint::reduce(x);
+		return mint::word(std::min(y, y - 2 * mod));
+	}
+	static int root(W n) {
+		int x = int(std::sqrt(double(n)));
+		return x + (W(x + 1) * (x + 1) <= n) - (W(x) * x > n);
+	}
+	static W quotient(W x, W r) {
+#if defined(__BMI2__)
+		W q;
+		asm("mulx {%2, %0, %0|%0, %0, %2}" : "=r"(q) : "d"(x), "rm"(r));
+		return q;
+#else
+		return W((__uint128_t(x) * r) >> 64);
+#endif
+	}
+	static V fold(V a) {
+		return _mm256_min_epu32(a, _mm256_sub_epi32(a, _mm256_set1_epi64x(multiple)));
+	}
+	static V gather(const Entry *x, const Entry *y) {
+		auto read = [](const Entry *p) { return _mm_load_si128(reinterpret_cast<const __m128i *>(p)); };
+		return _mm256_inserti128_si256(_mm256_castsi128_si256(read(x)), read(y), 1);
+	}
+	static void place(Entry *x, Entry *y, V v) {
+		_mm_store_si128(reinterpret_cast<__m128i *>(x), _mm256_castsi256_si128(v));
+		_mm_store_si128(reinterpret_cast<__m128i *>(y), _mm256_extracti128_si256(v, 1));
+	}
+	static V cross(V x, V y, V u, V v) {
+		return _mm256_add_epi64(_mm256_mul_epu32(x, u), _mm256_mul_epu32(y, v));
+	}
+	template<bool small, bool reduce>
+	[[gnu::always_inline]] static inline void accumulate(int a, int l, int r, W num, const W *__restrict w, const W *__restrict inverse,
+		W *__restrict mid, std::uintptr_t origin) {
+		W x = w[a];
+		auto slot = [&](int i) {
+			if constexpr (small) return reinterpret_cast<Entry *>(origin + quotient(num, inverse[i]) * sizeof(Entry));
+			else return reinterpret_cast<Entry *>(origin + a * i * sizeof(Entry));
+		};
+		auto f = _mm256_set1_epi64x(x), g = _mm256_set1_epi64x(std::rotl(x, 32));
+		V sum = _mm256_setzero_si256();
+		auto batch = [&]<bool finish>(int i) __attribute__((always_inline)) {
+			Entry *p0 = slot(i), *p1 = slot(i + 1), *p2 = slot(i + 2), *p3 = slot(i + 3);
+			V v = gather(p0, p2), u = gather(p1, p3);
+			V p = _mm256_unpacklo_epi64(v, u), q = _mm256_srli_epi64(p, 32);
+			V d = _mm256_unpackhi_epi64(v, u);
+			V y = _mm256_loadu_si256(reinterpret_cast<const V *>(w + i));
+			V z = _mm256_srli_epi64(y, 32);
+			V m = _mm256_loadu_si256(reinterpret_cast<const V *>(mid + i));
+			d = fold(_mm256_add_epi64(d, cross(y, z, g, f)));
+			m = _mm256_add_epi64(m, cross(p, q, f, g));
+			if constexpr (reduce) m = fold(m);
+			place(p0, p2, _mm256_unpacklo_epi64(p, d));
+			place(p1, p3, _mm256_unpackhi_epi64(p, d));
+			_mm256_storeu_si256(reinterpret_cast<V *>(mid + i), m);
+			sum = _mm256_add_epi64(sum, cross(y, z, p, q));
+			asm("" : "+x"(sum));
+			if constexpr (finish) sum = fold(sum);
+		};
+		for (; l + 15 <= r; l += 16) {
+			batch.template operator()<false>(l);
+			batch.template operator()<false>(l + 4);
+			batch.template operator()<false>(l + 8);
+			batch.template operator()<true>(l + 12);
+		}
+		for (; l + 3 <= r; l += 4) batch.template operator()<true>(l);
+		alignas(32) W s[4];
+		_mm256_store_si256(reinterpret_cast<V *>(s), sum);
+		W acc = fold(fold(s[0] + s[1]) + fold(s[2] + s[3]));
+		for (; l <= r; ++l) {
+			auto &c = *slot(l);
+			W t = std::rotl(c.prefix, 32);
+			c.change = fold(c.change + dot(x, w[l]));
+			mid[l] = fold(mid[l] + dot(x, t));
+			acc = fold(acc + dot(w[l], t));
+		}
+		mid[a] = fold(fold(mid[a]) + acc);
+	}
+
+	static void dense(int m, W *w, W *sums, Table &g, mint unit) {
+		constexpr int block = 4096;
+		w[1] = pair(U(w[1]), norm(unit));
+		g[0] = unit;
+		for (int l = 2; l <= m;) {
+			int r = std::min({m + 1, l + l, l + block});
+			std::fill_n(sums, r - l, W(0));
+			for (int a = 2; a * a < r; ++a) {
+				int b = std::max(a, (l + a - 1) / a);
+				if (b == a) {
+					auto &v = sums[a * a - l];
+					v = fold(v + diagonal(w[a]));
+					++b;
+				}
+				for (int i = a * b; i < r; i += a, ++b) {
+					auto &v = sums[i - l];
+					v = fold(v + dot(w[a], w[b]));
+				}
+			}
+			for (int i = l; i < r; ++i) {
+				mint x = -unit * convert(sums[i - l] + U(w[i]) * W(norm(unit)));
+				w[i] = pair(U(w[i]), norm(x));
+				g[i - 1] = g[i - 2] + x;
+			}
+			l = r;
+		}
+	}
+
+public:
+	template<bool invert>
+	static Table run(FloorQuotientRange points, const Table &f, const Table &other) {
+		W n = points.max_n();
+		int m = points.root(), large = points.large_size(), count = m + large;
+		int h = 1;
+		while (W(h + 1) * (h + 1) * (h + 1) <= n) ++h;
+		std::size_t stride = (m + 24) & ~std::size_t(7);
+		auto space = std::make_unique_for_overwrite<W[]>(stride * 3);
+#if CP_GCC_LINUX64 && defined(MADV_HUGEPAGE)
+		auto page = reinterpret_cast<std::uintptr_t>(space.get());
+		auto start = (page + 4095) & ~std::uintptr_t(4095);
+		auto end = (page + stride * 3 * sizeof(W)) & ~std::uintptr_t(4095);
+		if (end > start + 2097152) static_cast<void>(madvise(reinterpret_cast<void *>(start), end - start, MADV_HUGEPAGE));
+#endif
+		W *w = space.get(), *inv = w + stride, *mid = inv + stride;
+		std::fill_n(mid, m + 1, W(0));
+		auto rows = std::make_unique_for_overwrite<Row[]>(h + 1);
+		auto storage = std::make_unique_for_overwrite<Entry[]>(std::min(m, 16384) + 1);
+		Table result;
+#if CP_GCC_LINUX64
+		fps_detail::prepare_fps_output(result, count);
+#endif
+		result.resize(count);
+		const Table &g = invert ? result : other;
+		mint unit{};
+		if constexpr (invert) unit = mint(1) / f[0];
+		auto prefix = [&](int i) { return i ? pair(norm(f[i - 1]), norm(g[i - 1])) : W(0); };
+		w[1] = prefix(1);
+		for (int i = 2; i <= m; ++i) {
+			U x = difference(norm(f[i - 1]), norm(f[i - 2]));
+			if constexpr (invert) w[i] = x;
+			else w[i] = pair(x, difference(norm(g[i - 1]), norm(g[i - 2])));
+		}
+		for (int a = 1; a <= h; ++a) {
+			W value = n / a;
+			rows[a] = {value, invert ? std::max(a, 1 + large / a) : a, root(value)};
+		}
+		auto process = [&]<bool small>(int lo, int hi) {
+			std::uintptr_t origin = reinterpret_cast<std::uintptr_t>(storage.get()) - lo * sizeof(Entry);
+			for (int j = lo; j <= hi; ++j) storage[j - lo] = {std::rotl(prefix(small ? j : count - j + 1), 32), 0};
+			W bound = small ? n / lo : W(hi);
+			int last = std::min({h, hi, root(bound)});
+			int first = small ? int(std::min<W>(last, n / (W(hi) * (hi + 1)))) + 1 : 1;
+			for (int a = first; a <= last; ++a) {
+				Row &row = rows[a];
+				int l = row.begin;
+				if (l > row.end) continue;
+				W range = small && a > 1 ? quotient(bound, inv[a]) : bound / a;
+				int r = int(std::min<W>(row.end, range));
+				if (l > r) continue;
+				row.begin = r + 1;
+				if (l == a) {
+					Entry &c = storage[(small ? int(row.value / a) : a * a) - lo];
+					c.change = fold(c.change + diagonal(w[a]));
+					mid[a] = fold(fold(mid[a]) + dot(w[a], std::rotl(c.prefix, 32)));
+					++l;
+				}
+				if (l <= r) {
+					if (a % 4) accumulate<small, false>(a, l, r, row.value, w, inv, mid, origin);
+					else accumulate<small, true>(a, l, r, row.value, w, inv, mid, origin);
+				}
+			}
+		};
+		W running = 0;
+		if constexpr (invert) {
+			dense(m, w, inv, result, unit);
+			running = W(norm(mint(1))) * norm(mint(1));
+		} else {
+			for (int lo = 1; lo <= large; lo += 8192) {
+				int hi = std::min(large, lo + 8191);
+				process.template operator()<false>(lo, hi);
+				for (int i = lo; i <= hi; ++i) {
+					running = fold(running + storage[i - lo].change);
+					result[i - 1] = convert(running);
+				}
+			}
+		}
+		for (int i = 2; i <= std::min(m, 4096); ++i) inv[i] = UINT64_MAX / i + 1;
+		for (int i = 4097; i <= m; ++i)
+			inv[i] = std::bit_cast<W>(0x1p52 + 0x1p64 / i) - std::bit_cast<W>(0x1p52) + 2;
+		int upto = 0;
+		for (int hi = m; hi > 0;) {
+			int width = hi < 44000 ? 1280 : hi < 98000 ? 1792 : hi < 200000 ? 3584 : hi < 350000 ? 7168 : 14336;
+			int lo = std::max(1, hi - width + 1);
+			process.template operator()<true>(lo, hi);
+			for (int i = hi; i >= lo; --i) {
+				running = fold(running + storage[i - lo].change);
+				while (upto < h && rows[upto + 1].end >= i) ++upto;
+				int k = std::min(i - 1, upto);
+				W prev = prefix(i - 1), u = prefix(k);
+				running = fold(running + 3 * square - dot(w[i], u) - (i <= h ? diagonal(w[i]) : 0));
+				W v = fold(running + fold(mid[i])) + 2 * square;
+				v -= i <= h ? diagonal(prev) + diagonal(prefix(rows[i].end)) : dot(prev, u);
+				if constexpr (invert) {
+					if (i > large) continue;
+					v = fold(v);
+					int j = 2, t = 2 * i;
+					for (; t + 3 * i <= large; j += 4, t += 4 * i) {
+						W p = dot(w[j], inv[t]) + dot(w[j + 1], inv[t + i]);
+						W q = dot(w[j + 2], inv[t + 2 * i]) + dot(w[j + 3], inv[t + 3 * i]);
+						v = fold(v + p + q);
+					}
+					for (; t <= large; t += i, ++j) v = fold(v + dot(w[j], inv[t]));
+					result[count - i] = (mint(1) - convert(v) - unit * f[count - i]) * unit;
+					inv[i] = prefix(count - i + 1);
+				} else result[count - i] = convert(v);
+			}
+			hi = lo - 1;
+		}
+		return result;
+	}
+};
+}
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC pop_options
+#endif
+#endif
+
+#line 13 "math/dirichlet_prefix_sums.hpp"
 
 template <class T>
 class DirichletPrefixSums {
@@ -313,7 +750,6 @@ class DirichletPrefixSums {
 
 	template <bool Inverse, bool Fast>
 	Table compute(const Table& f, const Table& other) const {
-		assert(f.size() == size() && other.size() == size());
 		if (size() == 0) return {};
 		const U n = max_n(), root = points.root(), large = points.large_size();
 		Table result(size());
@@ -382,6 +818,11 @@ class DirichletPrefixSums {
 	}
 	template <bool Inverse>
 	Table run(const Table& f, const Table& g) const {
+		assert(f.size() == size() && g.size() == size());
+#if defined(__AVX2__) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+		if constexpr (std::is_same_v<T, mint>)
+			if (max_n() != 0 && max_n() <= (U(1) << 40)) return dirichlet_detail::Products::run<Inverse>(points, f, g);
+#endif
 		if (max_n() <= (U(1) << 42)) return compute<Inverse, true>(f, g);
 		return compute<Inverse, false>(f, g);
 	}
@@ -400,8 +841,11 @@ class DirichletPrefixSums {
 };
 
 
-#line 1 "test/fixtures/mint_io.hpp"
+#line 1 "test/fixtures/dirichlet_io.hpp"
 
+
+
+#line 1 "components/fast_io_residue_input.hpp"
 
 
 #line 1 "components/fast_io_bulk.hpp"
@@ -418,16 +862,11 @@ class DirichletPrefixSums {
 
 
 
-#line 5 "components/fast_io.hpp"
-#include <array>
-#include <bit>
 #line 8 "components/fast_io.hpp"
 #include <charconv>
 #line 11 "components/fast_io.hpp"
 #include <cstdio>
-#include <cstring>
-#include <memory>
-#include <stdexcept>
+#line 15 "components/fast_io.hpp"
 #include <string>
 #include <string_view>
 #line 18 "components/fast_io.hpp"
@@ -1064,22 +1503,328 @@ void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
 }
 
 
-#line 10 "test/fixtures/mint_io.hpp"
+#line 4 "components/fast_io_residue_input.hpp"
+#include <optional>
+namespace fast_io_detail {
+#if CP_GCC_LINUX64
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+struct ResidueParser {
+	struct alignas(32) Shuffle {
+		std::array<signed char, 32> first, second;
+	};
+	static constexpr auto slot = [](unsigned mask) { return mask * 3718277101u >> 24; };
+	static inline constexpr auto table = [] {
+		struct {
+			Shuffle controls[256];
+			std::uint64_t keys[256];
+		} t{};
+		for (auto &key : t.keys) key = ~std::uint64_t(0);
+		for (int i = 0; i < 81; ++i) {
+			Shuffle row;
+			row.first.fill(-1);
+			row.second.fill(-1);
+			std::uint64_t mask = 0;
+			int start = 0, code = i;
+			for (int j = 0; j < 4; ++j, code /= 3) {
+				const int n = 7 + code % 3;
+				auto &v = j % 2 ? row.second : row.first;
+				for (int k = 0; k < n; ++k) v[16 * (1 + j / 2) - n + k] = start + k - 8 * j;
+				mask |= 1ULL << (start + n);
+				start += n + 1;
+			}
+			const auto index = slot(unsigned(mask >> 8));
+			assert(t.keys[index] == ~std::uint64_t(0));
+			t.keys[index] = mask;
+			t.controls[index] = row;
+		}
+		return t;
+	}();
+	static __m256i load(const char *p) { return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)); }
+	static __m256i digits(const char *p) { return _mm256_sub_epi8(load(p), _mm256_set1_epi8('0')); }
+	static unsigned separators(__m256i values) { return _mm256_movemask_epi8(values); }
+	static __m256i groups(__m256i bytes, const std::array<signed char, 32> &row) {
+		const auto order = _mm256_load_si256(reinterpret_cast<const __m256i *>(row.data()));
+		const auto v = _mm256_shuffle_epi8(bytes, order);
+		return _mm256_madd_epi16(_mm256_maddubs_epi16(v, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+	}
+	static __m256 halves(__m256i a, __m256i b, const Shuffle &row) {
+		const auto pairs = _mm256_packus_epi32(groups(a, row.first), groups(b, row.second));
+		return _mm256_castsi256_ps(_mm256_madd_epi16(pairs, _mm256_set1_epi32(0x00012710)));
+	}
+	static __m256i join(__m256 x, __m256 y) {
+		const auto high = _mm256_castps_si256(_mm256_shuffle_ps(x, y, 0x88));
+		const auto low = _mm256_castps_si256(_mm256_shuffle_ps(x, y, 0xdd));
+		const auto values = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+		return _mm256_permute4x64_epi64(values, 0xd8);
+	}
+	static bool nine(const char *p, unsigned *out) {
+		const auto a = digits(p), b = digits(p + 8), c = digits(p + 40), d = digits(p + 48);
+		constexpr unsigned m0 = (1u << 9) | (1u << 19) | (1u << 29), m1 = (m0 >> 8) | (1u << 31);
+		constexpr auto &row = table.controls[slot(m1)];
+		const auto bad = (separators(a) ^ m0) | (separators(b) ^ m1) | (separators(c) ^ m0) | (separators(d) ^ m1);
+		if (bad) return false;
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out), join(halves(a, b, row), halves(c, d, row)));
+		return true;
+	}
+	static bool one(const char *p, unsigned *out) {
+		const auto bytes = digits(p);
+		if (separators(bytes) != 0xaaaaaaaa) return false;
+		const auto values = _mm256_and_si256(bytes, _mm256_set1_epi16(15));
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out), _mm256_cvtepu16_epi32(_mm256_castsi256_si128(values)));
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out + 8), _mm256_cvtepu16_epi32(_mm256_extracti128_si256(values, 1)));
+		return true;
+	}
+#if defined(__AVX512VBMI__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__BMI2__)
+	static constexpr int batch = 6;
+	static constexpr auto slot_six = [](std::uint64_t mask) { return mask * 11727473301560882149ULL >> 56; };
+	struct alignas(64) Entry {
+		unsigned char order[56];
+		std::uint64_t key;
+	};
+	static inline constexpr auto table_six = [] {
+		std::array<Entry, 256> a{};
+		for (auto &entry : a) entry.key = ~std::uint64_t(0);
+		for (int i = 0; i < 729; ++i) {
+			Entry row{};
+			int at = 0;
+			for (int j = 0, z = i; j < 6; ++j, z /= 3) {
+				const int n = 7 + z % 3;
+				for (int k = 0; k < 8; ++k) row.order[8 * j + k] = n + k < 8 ? at + n : at + n + k - 8;
+				row.order[48 + j] = n == 9 ? at : at + n;
+				at += n;
+				row.key |= 1ULL << at++;
+			}
+			auto &entry = a[slot_six(row.key)];
+			if (entry.key == ~std::uint64_t(0) || entry.key < row.key) entry = row;
+		}
+		return a;
+	}();
+#if defined(__AVX512VBMI2__)
+	static bool mixed(const char *p, const char *limit, std::size_t count) {
+		int short_fields = 0;
+		constexpr int sample = 16;
+		const auto gap = std::min<std::size_t>((limit - p - 64) / (sample - 1), count / sample * 4);
+		for (int i = 0; i < sample; ++i) {
+			const auto x = _mm512_cmplt_epi8_mask(_mm512_loadu_si512(p + gap * i), _mm512_set1_epi8('0'));
+			short_fields += std::popcount((x >> 10) & ~(x | (x >> 1)));
+		}
+		return short_fields >= 4;
+	}
+	[[gnu::always_inline]] static __m512i varied_six(__m512i bytes, std::uint64_t spaces, std::uint64_t &mismatch) {
+		static constexpr auto layout = [] {
+			struct alignas(64) Layout { signed char index[64], last[64], prev[64], shift[64]; };
+			Layout t{};
+			for (int i = 0; i < 64; ++i) {
+				const int j = i < 48 ? i / 8 : i % 6;
+				t.index[i] = i;
+				t.last[i] = j;
+				t.prev[i] = j - 1;
+				t.shift[i] = i < 48 ? i % 8 - 8 : i < 54 ? -9 : -2;
+			}
+			return t;
+		}();
+		const auto ends = _mm512_mask_compress_epi8(_mm512_set1_epi8(-1), spaces, _mm512_load_si512(layout.index));
+		const auto last = _mm512_permutexvar_epi8(_mm512_load_si512(layout.last), ends);
+		const auto prev = _mm512_permutexvar_epi8(_mm512_load_si512(layout.prev), ends);
+		const auto order = _mm512_add_epi8(last, _mm512_load_si512(layout.shift));
+		mismatch |= _mm512_cmpgt_epu8_mask(_mm512_sub_epi8(order, prev), _mm512_set1_epi8(8)) & (63ULL << 54);
+		return _mm512_maskz_permutexvar_epi8(_mm512_cmpgt_epi8_mask(order, prev), order, _mm512_sub_epi8(bytes, _mm512_set1_epi8('0')));
+	}
+#endif
+	template <bool Flexible>
+	[[gnu::always_inline]] static __m256i six(const char *&p, std::uint64_t &mismatch) {
+		const auto bytes = _mm512_loadu_si512(p);
+		const auto spaces = _mm512_cmplt_epi8_mask(bytes, _mm512_set1_epi8('0'));
+		const auto end = _pdep_u64(32, spaces);
+		const auto mask = (end ^ (end - 1)) & spaces;
+		const auto &entry = table_six[slot_six(mask)];
+		p += std::countr_zero(end) + 1;
+		__m512i z;
+#if defined(__AVX512VBMI2__)
+		if (Flexible || entry.key != mask) [[unlikely]] z = varied_six(bytes, spaces, mismatch);
+		else
+#else
+		mismatch |= entry.key ^ mask;
+#endif
+			z = _mm512_permutexvar_epi8(_mm512_load_si512(&entry), _mm512_subs_epu8(bytes, _mm512_set1_epi8('0')));
+		const auto pairs = _mm512_maddubs_epi16(z, _mm512_set1_epi16(0x010a));
+		const auto groups = _mm512_madd_epi16(pairs, _mm512_set1_epi32(0x00010064));
+		const auto low = _mm256_madd_epi16(_mm512_cvtepi32_epi16(groups), _mm256_set1_epi32(0x00012710));
+		const auto high = _mm256_cvtepu8_epi32(_mm512_extracti32x4_epi32(z, 3));
+		return _mm256_add_epi32(low, _mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)));
+	}
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
+		std::uint64_t mismatch = 0;
+		const auto u = six<Flexible>(s, mismatch), v = six<Flexible>(t, mismatch);
+		if (mismatch) return false;
+		_mm256_mask_storeu_epi32(x, 63, u);
+		_mm256_mask_storeu_epi32(y, 63, v);
+		return true;
+	}
+#else
+	static constexpr int batch = 4;
+	[[gnu::always_inline]] static __m256 four(const char *&p, std::uint64_t &mismatch) {
+		const auto a = digits(p), b = digits(p + 8);
+		const unsigned high = separators(b);
+		const auto mask = separators(a) | (std::uint64_t(high) << 8);
+		const auto i = slot(high);
+		mismatch |= table.keys[i] ^ mask;
+		p = p + 40 - std::countl_zero(high);
+		return halves(a, b, table.controls[i]);
+	}
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
+		std::uint64_t mismatch = 0;
+		const auto v = join(four(s, mismatch), four(t, mismatch));
+		if (mismatch) return false;
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(x), _mm256_castsi256_si128(v));
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(y), _mm256_extracti128_si256(v, 1));
+		return true;
+	}
+#endif
+	static constexpr std::size_t min_count = batch == 6 ? 256 : 1024;
+	static bool enough(std::size_t count, std::ptrdiff_t bytes) {
+		return count >= min_count && bytes >= (batch == 6 ? 384 : 1088);
+	}
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool pair(const char *&a, const char *&b, unsigned *x, unsigned *y, unsigned &fails) {
+		const char *s = a, *t = b;
+		if (!decode<Flexible>(s, t, x, y)) [[unlikely]] {
+			if (!fails) return false;
+			--fails;
+			bool bad = false;
+			for (int k = 0; k < batch; ++k) {
+				x[k] = BulkInput::one(a, bad);
+				y[k] = BulkInput::one(b, bad);
+			}
+			return !bad;
+		}
+		a = s;
+		b = t;
+		return true;
+	}
+	template <bool Flexible>
+	[[gnu::noinline]] static void varied(const char *&p, const char *limit, unsigned *&out, std::size_t &count) {
+		constexpr std::size_t stream = 32768;
+		alignas(32) unsigned scratch[3][stream / 2 + 32];
+		while (enough(count, limit - p)) {
+			const auto cap = Flexible || batch == 4 ? (count - 64) / 2 : 2 * (count - 64);
+			const auto len = std::min({stream, cap, std::size_t(limit - p - 128) / 4});
+			const char *cur[4] = {p}, *end[4];
+			unsigned *dst[4] = {out, scratch[0], scratch[1], scratch[2]};
+			for (int i = 0; i < 4; ++i) {
+				end[i] = BulkInput::after_separator(p + (i + 1) * len);
+				if (!end[i]) return;
+				if (i != 3) cur[i + 1] = end[i];
+			}
+			unsigned done = 0, fails = len / 512 + 4;
+			for (;;) {
+				auto left = end[0] - cur[0];
+				for (int i = 1; i < 4; ++i) left = std::min(left, end[i] - cur[i]);
+				if (left < 11 * batch) break;
+				for (auto steps = left / (11 * batch); steps; --steps, done += batch) {
+					if (!pair<Flexible>(cur[0], cur[1], dst[0] + done, dst[1] + done, fails)) return;
+					if (!pair<Flexible>(cur[2], cur[3], dst[2] + done, dst[3] + done, fails)) return;
+				}
+			}
+			bool bad = false;
+			unsigned total = 0;
+			for (int i = 0; i < 4; ++i) {
+				unsigned n = done;
+				while (cur[i] < end[i] && !bad) dst[i][n++] = BulkInput::one(cur[i], bad);
+				if (bad || cur[i] != end[i] || total + n > count) return;
+				if (i) std::memcpy(out + total, dst[i], n * sizeof(unsigned));
+				total += n;
+			}
+			count -= total;
+			out += total;
+			p = end[3];
+		}
+	}
+	static std::size_t read(const char *&p, const char *limit, unsigned *out, std::size_t count) {
+		while (p != limit && static_cast<unsigned char>(*p) <= ' ') ++p;
+		while (count >= 8 && limit - p >= 80 && nine(p, out)) p += 80, out += 8, count -= 8;
+		while (count >= 16 && limit - p >= 32 && one(p, out)) p += 32, out += 16, count -= 16;
+		if (enough(count, limit - p)) {
+#if defined(__AVX512VBMI__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__BMI2__) && defined(__AVX512VBMI2__)
+			if (mixed(p, limit, count)) varied<true>(p, limit, out, count);
+			else
+#endif
+				varied<false>(p, limit, out, count);
+		}
+		return count;
+	}
+};
+#pragma GCC pop_options
 
-inline void read_mints(FastInput &input, std::span<mint> values) {
-	std::size_t offset = 0;
-	read_unsigned_blocks(input, values.size(), [&](const std::uint32_t *block, std::size_t count) {
-		for (std::size_t i = 0; i < count; ++i) values[offset + i] = mint::raw(block[i]);
-		offset += count;
-	});
+class ResidueInput {
+	friend struct U64Parser;
+	friend struct QueryParser;
+	std::optional<FastInput> fallback;
+	const char *p = "", *end = p;
+	void *mapping = MAP_FAILED;
+	std::size_t size = 0, discarded = 0;
+
+public:
+	explicit ResidueInput(FILE *file = stdin, std::size_t populate_limit = 1u << 24) {
+		struct stat st;
+		const auto offset = ftello(file);
+		const int fd = fileno(file);
+		if (__builtin_cpu_supports("avx2") && fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			size = st.st_size;
+			const int flags = offset == 0 && size <= populate_limit ? MAP_PRIVATE | MAP_POPULATE : MAP_PRIVATE;
+			mapping = mmap(nullptr, size, PROT_READ, flags, fd, 0);
+			if (mapping != MAP_FAILED) {
+				p = static_cast<const char *>(mapping) + offset;
+				end = static_cast<const char *>(mapping) + size;
+				return;
+			}
+		}
+		fallback.emplace(file);
+	}
+	void discard_read_pages() {
+		if (mapping == MAP_FAILED) return;
+		long page = sysconf(_SC_PAGESIZE);
+		if (page <= 0) return;
+		auto *base = static_cast<char *>(mapping);
+		const auto done = std::size_t((p - base) / page * page);
+		if (done > discarded) {
+			if (!discarded) static_cast<void>(madvise(base, size, MADV_SEQUENTIAL));
+			static_cast<void>(madvise(base + discarded, done - discarded, MADV_DONTNEED));
+			discarded = done;
+		}
+	}
+	~ResidueInput() {
+		if (mapping != MAP_FAILED) munmap(mapping, size);
+	}
+	template<class T>
+	bool read(T &value) {
+		if (fallback) return fallback->read(value);
+		while (p != end && static_cast<unsigned char>(*p) <= ' ') ++p;
+		auto r = std::from_chars(p, end, value);
+		p = r.ptr;
+		return r.ec == std::errc{};
+	}
+	friend void read_unsigned(ResidueInput &input, std::span<unsigned> values) {
+		if (!input.fallback) {
+			const auto left = ResidueParser::read(input.p, input.end, values.data(), values.size());
+			values = values.last(left);
+			if (left < ResidueParser::min_count) {
+				for (auto &v : values) input.read(v);
+				return;
+			}
+			input.fallback.emplace(std::string_view(input.p, input.end - input.p));
+		}
+		::read_unsigned(*input.fallback, values);
+	}
+};
+#else
+using ResidueInput = FastInput;
+#endif
 }
-
-inline void write_mints(FastOutput &output, std::span<const mint> values) {
-	write_unsigned_records<1>(output, values.size(), [&](std::size_t i) {
-		return std::array{values[i].val()};
-	});
-}
-
 
 #line 1 "components/fast_io_output_values.hpp"
 
@@ -1140,21 +1885,313 @@ void write_unsigned_values(FastOutput &output, std::size_t count, Read read, cha
 }
 
 
-#line 6 "test/dirichlet_convolution_and_prefix_sums.test.cpp"
+#line 1 "components/fps_write.hpp"
 
-int main() {
-	FastInput input;
-	FastOutput output;
-	int t = 0;
-	input.read(t);
-	while (t--) {
+
+
+#line 11 "components/fps_write.hpp"
+
+#if CP_GCC_LINUX64
+#include <immintrin.h>
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+namespace fps_io_fields {
+
+namespace detail {
+
+struct alignas(32) Lanes {
+	std::uint32_t lane[8];
+};
+
+constexpr Lanes splat(std::uint32_t x) { return {{x, x, x, x, x, x, x, x}}; }
+constexpr Lanes all16(std::uint32_t x) { return splat(x * 0x10001); }
+
+constexpr int Z = 0x80;
+
+constexpr Lanes shuffle(const int (&b)[16]) {
+	Lanes t{};
+	for (int i = 0; i < 32; ++i) t.lane[i / 4] |= std::uint32_t(b[i % 16] & 0xFF) << 8 * (i % 4);
+	return t;
+}
+
+struct Constants {
+	Lanes div10 = splat(429496730);
+	Lanes div10e5 = splat(1407374884);
+	Lanes pack = splat(1 - 10000 * 65536u);
+	Lanes ten = splat(10);
+	Lanes tail = splat(' ' << 8 | '0');
+	Lanes by100 = all16(5243), hundred = all16(100);
+	Lanes by10 = all16(6554);
+	Lanes tens_out = all16(2559);
+	Lanes ones = splat(~0u), zero = splat(0x30303030), space = splat(0x20202020);
+
+	Lanes chunk0[2] = {shuffle({0, 1, 2, 3, 4, 5, 6, 7, Z, Z, 8, 9, 10, 11, 12, 13}),
+					shuffle({Z, Z, Z, Z, Z, Z, Z, Z, 0, 1, Z, Z, Z, Z, Z, Z})};
+	Lanes chunk1[3] = {shuffle({14, 15, Z, Z, Z, Z, Z, Z, Z, Z, Z, Z, Z, Z, Z, Z}),
+					shuffle({Z, Z, 4, 5, Z, Z, Z, Z, Z, Z, Z, Z, 8, 9, Z, Z}),
+					shuffle({Z, Z, Z, Z, 0, 1, 2, 3, 4, 5, 6, 7, Z, Z, 8, 9})};
+	Lanes chunk2[3] = {shuffle({10, 11, 12, 13, 14, 15, Z, Z, Z, Z, Z, Z, Z, Z, Z, Z}),
+					shuffle({Z, Z, Z, Z, Z, Z, 12, 13, Z, Z, Z, Z, Z, Z, Z, Z}),
+					shuffle({Z, Z, Z, Z, Z, Z, Z, Z, 0, 1, 2, 3, 4, 5, 6, 7})};
+	Lanes chunk3[3] = {shuffle({0, 1, Z, Z, Z, Z, Z, Z, Z, Z, 4, 5, Z, Z, Z, Z}),
+					shuffle({Z, Z, 8, 9, 10, 11, 12, 13, 14, 15, Z, Z, Z, Z, Z, Z}),
+					shuffle({Z, Z, Z, Z, Z, Z, Z, Z, Z, Z, Z, Z, 0, 1, 2, 3})};
+	Lanes chunk4[2] = {shuffle({4, 5, 6, 7, Z, Z, 8, 9, 10, 11, 12, 13, 14, 15, Z, Z}),
+					shuffle({Z, Z, Z, Z, 8, 9, Z, Z, Z, Z, Z, Z, Z, Z, 12, 13})};
+};
+
+inline constexpr Constants kConstants{};
+
+[[gnu::always_inline]] inline __m256i load(const Lanes& l) {
+	return _mm256_load_si256(reinterpret_cast<const __m256i*>(&l));
+}
+
+[[gnu::always_inline]] inline __m256i shuffle(__m256i x, const Lanes& control) {
+	return _mm256_shuffle_epi8(x, load(control));
+}
+
+struct Divided {
+	__m256i halves, tail;
+};
+
+[[gnu::always_inline]] inline Divided divide(__m256i v, __m256i odd, const Constants& k) {
+	const __m256i w = _mm256_blend_epi32(_mm256_srli_epi64(_mm256_mul_epu32(v, load(k.div10)), 32),
+										_mm256_mul_epu32(odd, load(k.div10)), 0xAA);
+	const __m256i h = _mm256_blend_epi32(_mm256_srli_epi64(_mm256_mul_epu32(v, load(k.div10e5)), 47),
+										_mm256_srli_epi64(_mm256_mul_epu32(odd, load(k.div10e5)), 15), 0xAA);
+	const __m256i halves = _mm256_add_epi32(_mm256_slli_epi32(w, 16), _mm256_mullo_epi32(h, load(k.pack)));
+	const __m256i tail = _mm256_sub_epi32(_mm256_add_epi32(v, load(k.tail)), _mm256_mullo_epi32(w, load(k.ten)));
+	return {halves, tail};
+}
+
+[[gnu::always_inline]] inline __m256i two_digits(__m256i z, const Constants& k) {
+	const __m256i tens = _mm256_mulhi_epu16(z, load(k.by10));
+	return _mm256_sub_epi16(_mm256_slli_epi16(z, 8), _mm256_mullo_epi16(tens, load(k.tens_out)));
+}
+
+[[gnu::always_inline]] inline __m256i text(__m256i digits, const Constants& k) {
+	const __m256i upto = _mm256_xor_si256(digits, _mm256_add_epi64(digits, load(k.ones)));
+	return _mm256_blendv_epi8(_mm256_or_si256(digits, load(k.zero)), load(k.space), upto);
+}
+
+[[gnu::always_inline]] inline void digits(const Divided& d, __m256i& lo, __m256i& hi, const Constants& k) {
+	const __m256i hundreds = _mm256_srli_epi16(_mm256_mulhi_epu16(d.halves, load(k.by100)), 3);
+	const __m256i rest = _mm256_sub_epi16(d.halves, _mm256_mullo_epi16(hundreds, load(k.hundred)));
+	lo = text(two_digits(_mm256_unpacklo_epi16(hundreds, rest), k), k);
+	hi = text(two_digits(_mm256_unpackhi_epi16(hundreds, rest), k), k);
+}
+
+[[gnu::always_inline]] inline void store(char* p, const Divided& lo, const Divided& hi, const Constants& k) {
+	__m256i d01, d23, d45, d67;
+	const auto either = [&](__m256i a, __m256i b) __attribute__((target("avx2"))) { return _mm256_or_si256(a, b); };
+	digits(lo, d01, d23, k);
+	digits(hi, d45, d67, k);
+	const __m256i c0 = either(shuffle(d01, k.chunk0[0]), shuffle(lo.tail, k.chunk0[1]));
+	const __m256i c1 = either(either(shuffle(d01, k.chunk1[0]), shuffle(lo.tail, k.chunk1[1])), shuffle(d23, k.chunk1[2]));
+	const __m256i c2 = either(either(shuffle(d23, k.chunk2[0]), shuffle(lo.tail, k.chunk2[1])), shuffle(d45, k.chunk2[2]));
+	const __m256i c3 = either(either(shuffle(hi.tail, k.chunk3[0]), shuffle(d45, k.chunk3[1])), shuffle(d67, k.chunk3[2]));
+	const __m256i c4 = either(shuffle(d67, k.chunk4[0]), shuffle(hi.tail, k.chunk4[1]));
+
+	const auto whole = [p](int c, __m256i chunk) __attribute__((target("avx2"))) { _mm256_storeu_si256(reinterpret_cast<__m256i*>(p + 64 + 16 * c), chunk); };
+	const auto low = [p](int c, __m256i chunk) __attribute__((target("avx2"))) { _mm_store_si128(reinterpret_cast<__m128i*>(p + 16 * c), _mm256_castsi256_si128(chunk)); };
+	whole(4, c4), whole(3, c3), whole(2, c2), whole(1, c1), whole(0, c0);
+	low(0, c0), low(1, c1), low(2, c2), low(3, c3), low(4, c4);
+}
+
+[[gnu::always_inline]] inline void divide16(const std::uint32_t* x, Divided& lo, Divided& hi, const Constants& k) {
+	const auto at = [x](int i) __attribute__((target("avx2"))) { return _mm256_loadu_si256(reinterpret_cast<const __m256i*>(x + i)); };
+	const auto both = [x](int i) __attribute__((target("avx2"))) { return _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i*>(x + i))); };
+	const __m256i l = _mm256_blend_epi32(at(0), both(8), 0xF0), h = _mm256_blend_epi32(at(8), both(4), 0x0F);
+	lo = divide(l, _mm256_srli_epi64(l, 32), k);
+	hi = divide(h, _mm256_srli_epi64(h, 32), k);
+}
+
+inline void format(char* p, const std::uint32_t* x, std::size_t count, const Constants& k) {
+	Divided dl, dh;
+	divide16(x, dl, dh, k);
+	for (std::size_t i = 16; i < count; i += 16, p += 160) {
+		Divided nl, nh;
+		divide16(x + i, nl, nh, k);
+		store(p, dl, dh, k);
+		dl = nl, dh = nh;
+	}
+	store(p, dl, dh, k);
+}
+
+}
+
+inline constexpr std::size_t kBlock = 25600;
+inline constexpr std::size_t kTextBytes = 10 * kBlock;
+
+}
+
+namespace fps_detail {
+[[gnu::always_inline]] inline __m256i io_values(__m256i x) {
+	const auto p = _mm256_set1_epi32(mint::mod());
+	const auto q = _mm256_mullo_epi32(x, _mm256_set1_epi32(-998244351));
+	const auto even = _mm256_srli_epi64(_mm256_mul_epu32(q, p), 32);
+	const auto odd = _mm256_mul_epu32(_mm256_srli_epi64(q, 32), p);
+	const auto value = _mm256_sub_epi32(p, _mm256_blend_epi32(even, odd, 0xaa));
+	return _mm256_min_epu32(value, _mm256_sub_epi32(value, p));
+}
+
+template <class T>
+inline void write_coefficients_native(FastOutput &output, const T *in, std::size_t n) {
+	alignas(32) unsigned converted[fps_io_fields::kBlock];
+	alignas(32) char text[256000];
+	const auto &k = fps_io_fields::detail::kConstants;
+	for (std::size_t i = 0; i < n; i += 25600) {
+		const auto count = std::min<std::size_t>(25600, n - i), full = count / 16 * 16;
+		char *end = text;
+		static constexpr char zeros[] = "0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 ";
+		const auto empty = [&]() __attribute__((target("avx2"))) {
+			std::size_t at = 0;
+			const auto p = _mm256_set1_epi32(mint::mod());
+			for (; at + 8 <= count; at += 8) {
+				__m256i x;
+				std::memcpy(&x, in + i + at, sizeof(x));
+				x = _mm256_min_epu32(x, _mm256_sub_epi32(x, p));
+				if (!_mm256_testz_si256(x, x)) return false;
+			}
+			for (; at < count; ++at) if (in[i + at] != T(0)) return false;
+			return true;
+		};
+		if (empty()) {
+			for (std::size_t at = 0; at < count; at += 16) std::memcpy(text + 2 * at, zeros, 32);
+			end += 2 * count;
+		} else {
+			const unsigned *values;
+			if constexpr (std::is_same_v<T, unsigned>) values = in + i;
+			else {
+				values = converted;
+				std::size_t j = 0;
+				for (; j + 8 <= count; j += 8) {
+					alignas(32) unsigned words[8];
+					std::memcpy(words, in + i + j, sizeof(words));
+					_mm256_storeu_si256(reinterpret_cast<__m256i *>(converted + j), io_values(_mm256_load_si256(reinterpret_cast<const __m256i *>(words))));
+				}
+				for (; j < count; ++j) converted[j] = in[i + j].val();
+			}
+			auto zero = [&](std::size_t at) __attribute__((target("avx2"))) {
+				auto x = _mm256_or_si256(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(values + at)), _mm256_loadu_si256(reinterpret_cast<const __m256i *>(values + at + 8)));
+				return _mm256_testz_si256(x, x);
+			};
+			std::size_t at = 0;
+			while (at < full) {
+				if (zero(at)) { std::memcpy(end, zeros, 32); end += 32; at += 16; }
+				else {
+					const auto first = at;
+					do at += 16; while (at < full && !zero(at));
+					fps_io_fields::detail::format(end, values + first, at - first, k);
+					end += 10 * (at - first);
+				}
+			}
+			if (full < count) {
+				alignas(32) unsigned rest[16] = {};
+				alignas(16) char last[160];
+				std::copy_n(values + full, count - full, rest);
+				bool empty = true;
+				for (auto x : rest) empty &= x == 0;
+				if (empty) { std::memcpy(end, zeros, 2 * (count - full)); end += 2 * (count - full); }
+				else {
+					fps_io_fields::detail::format(last, rest, 16, k);
+					std::memcpy(end, last, 10 * (count - full));
+					end += 10 * (count - full);
+				}
+			}
+		}
+		if (i + count == n) end[-1] = '\n';
+		fast_io_detail::BulkOutput::write(output, std::string_view(text, end - text));
+	}
+	if (!n) output.write('\n');
+}
+}
+#pragma GCC pop_options
+#endif
+
+namespace fps_detail {
+inline void write_coefficients(FastOutput &output, const mint *in, std::size_t n) {
+#if CP_GCC_LINUX64
+	if (__builtin_cpu_supports("avx2")) return write_coefficients_native(output, in, n);
+#endif
+	for (std::size_t i = 0; i < n; ++i) { output.write(in[i].val()); output.write(' '); }
+	output.write('\n');
+}
+}
+
+#line 14 "test/fixtures/dirichlet_io.hpp"
+
+class DirichletInput {
+	fast_io_detail::ResidueInput input;
+	static constexpr std::size_t block = 1 << 15;
+	alignas(64) unsigned buffer[block];
+	std::size_t remaining = 0, pos = 0, end = 0;
+	void refill() {
+		end = std::min(remaining, block);
+		read_unsigned(input, std::span<unsigned>(buffer, end));
+		pos = 0;
+		remaining -= end;
+	}
+
+public:
+	int cases(unsigned tables) {
+		int t = 0;
+		input.read(t);
+		if (t > 1) for (int i = 1; i <= t; ++i) remaining += 1 + tables * FloorQuotientRange(i).size();
+		return t;
+	}
+	std::uint64_t read_size() {
+		if (pos == end && remaining) refill();
+		if (pos < end) return buffer[pos++];
 		std::uint64_t n = 0;
 		input.read(n);
-		DirichletPrefixSums<mint> sums(n);
-		std::vector<mint> f(sums.size()), g(sums.size());
-		read_mints(input, f);
-		read_mints(input, g);
-		const auto h = sums.convolution(f, g);
+		return n;
+	}
+	std::vector<mint> read_table(std::size_t size) {
+		std::vector<mint> result;
+#if CP_GCC_LINUX64 && defined(__AVX2__)
+		fps_detail::prepare_fps_output(result, size);
+#else
+		result.resize(size);
+#endif
+		for (std::size_t offset = 0; offset < size;) {
+			if (pos == end) {
+				if (!remaining) remaining = size - offset;
+				refill();
+			}
+			auto count = std::min(size - offset, end - pos);
+#if CP_GCC_LINUX64 && defined(__AVX2__)
+			fps_detail::append_fps_words<false>(result, buffer + pos, count);
+#else
+			for (std::size_t i = 0; i < count; ++i) result[offset + i] = mint::raw(buffer[pos + i]);
+#endif
+			pos += count;
+			offset += count;
+		}
+		return result;
+	}
+};
+
+inline void write_table(FastOutput &output, const std::vector<mint> &h) {
+	if (h.size() < 1024)
 		write_unsigned_values<unsigned>(output, h.size(), [&](std::size_t i) { return h[i].val(); });
+	else fps_detail::write_coefficients(output, h.data(), h.size());
+}
+
+
+#line 5 "test/dirichlet_convolution_and_prefix_sums.test.cpp"
+
+int main() {
+	DirichletInput reader;
+	FastOutput output;
+	int t = reader.cases(2);
+	while (t--) {
+		auto n = reader.read_size();
+		DirichletPrefixSums<mint> sums(n);
+		auto f = reader.read_table(sums.size());
+		auto g = reader.read_table(sums.size());
+		const auto h = sums.convolution(f, g);
+		write_table(output, h);
 	}
 }

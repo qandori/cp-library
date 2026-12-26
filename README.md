@@ -788,6 +788,7 @@
 | `components/binomial_prefix_incremental_core.hpp` | 二項係数の累積和の差分更新部品 | [使い方](docs/binomial_prefix_incremental_core.md) |
 | `components/binomial_prefix_online.hpp` | 二項係数の累積和のオンライン処理部品 | [使い方](docs/binomial_prefix_online.md) |
 | `components/floor_quotients.hpp` | 整数商の列挙・添字 | [使い方](docs/floor_quotients.md) |
+| `components/dirichlet_mint.hpp` | mint の Dirichlet 積と逆元の累積和 | [使い方](docs/dirichlet_mint.md) |
 | `components/matrix_mod2_kernel.hpp` | mod 2 行列の内部処理 | [使い方](docs/matrix_mod2_kernel.md) |
 | `components/mint_arithmetic.hpp` | modint998244353 の共通剰余演算 | [使い方](docs/mint_arithmetic.md) |
 | `components/mint_factorials.hpp` | modint998244353 の階乗・逆階乗生成 | [使い方](docs/mint_factorials.md) |

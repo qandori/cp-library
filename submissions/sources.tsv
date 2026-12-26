@@ -88,6 +88,7 @@ log_of_set_power_series.cpp	test/log_of_set_power_series.test.cpp
 longest_common_substring.cpp	test/longest_common_substring.test.cpp
 longest_increasing_subsequence.cpp	test/lis.test.cpp
 lyndon_factorization.cpp	test/lyndon_factorization.test.cpp
+many_factorials.cpp	test/factorial_mod_batch.test.cpp
 matrix_det.cpp	test/matrix_det.test.cpp
 matrix_det_arbitrary_mod.cpp	test/matrix_det_arbitrary_mod.test.cpp
 matrix_mod2_det.cpp	test/matrix_mod2_det.test.cpp

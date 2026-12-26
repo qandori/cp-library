@@ -371,6 +371,7 @@
 | `math/binomial_prefix_sum_incremental_light.hpp` | 軽量版の二項係数の先頭区間和 差分更新 | [使い方](docs/binomial_prefix_sum_incremental_light.md) |
 | `math/binomial_mod.hpp` | 任意 mod の二項係数・素数冪・合成数法 | [使い方](docs/binomial_mod.md) |
 | `math/factorial_mod.hpp` | 大きな N の階乗 mod 998244353 | [使い方](docs/factorial_mod.md) |
+| `math/factorial_mod_batch.hpp` | 階乗の一括計算 mod 998244353 | [使い方](docs/factorial_mod_batch.md) |
 | `math/factorial_mod_query.hpp` | 任意 mod の階乗クエリ・素数法と合成数法 | [使い方](docs/factorial_mod_query.md) |
 | `math/comb.hpp` | modint 型を指定する階乗・逆階乗・逆元と二項係数 | [使い方](docs/comb.md) |
 | `math/comb_mod.hpp` | modint を指定する階乗・逆階乗と二項係数 | [使い方](docs/comb_mod.md) |
@@ -774,6 +775,7 @@
 | `components/factorial_table_light.hpp` | 軽量版の階乗・逆階乗生成 | [使い方](docs/factorial_table_light.md) |
 | `components/factorial_table_generic.hpp` | 汎用 modint の階乗・逆階乗生成 | [使い方](docs/factorial_table_generic.md) |
 | `components/factorial_mod_table.hpp` | 998244353 専用の階乗定数表 | [使い方](docs/factorial_mod_table.md) |
+| `components/factorial_mod_batch_table.hpp` | 階乗の一括計算用の定数表 | [使い方](docs/factorial_mod_batch_table.md) |
 | `components/stern_brocot_path.hpp` | Stern–Brocot Tree の経路演算 | [使い方](docs/stern_brocot_path.md) |
 | `components/modular_power64.hpp` | 64 bit 整数の剰余累乗 | [使い方](docs/modular_power64.md) |
 | `components/montgomery.hpp` | Montgomery 64 | [使い方](docs/montgomery.md) |

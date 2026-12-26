@@ -3466,12 +3466,25 @@ namespace convolution_large_io {
 _Pragma("GCC target(\"avx2\")")
 #pragma GCC optimize("O3")
 struct Lines : fast_io_detail::ResidueParser {
-	static void fixed(const char *p, unsigned *a, unsigned n) {
-		constexpr auto &order = table.controls[slot((1u << 1) | (1u << 11) | (1u << 21) | (1u << 31))];
-		for (; n >= 8; n -= 8, a += 8, p += 80) {
-			auto x = halves(digits(p), digits(p + 8), order);
-			auto y = halves(digits(p + 40), digits(p + 48), order);
-			_mm256_storeu_si256(reinterpret_cast<__m256i *>(a), join(x, y));
+	[[gnu::noipa]] static void fixed(const char *__restrict__ p, unsigned *__restrict__ a, unsigned n) {
+		using X = __m256i;
+		const X even = _mm256_setr_epi8(1, 2, 3, 4, 5, 6, 7, 8, -1, -1, -1, -1, -1, -1, -1, -1,
+		                                 5, 6, 7, 8, 9, 10, 11, 12, -1, -1, -1, -1, -1, -1, -1, -1);
+		const X odd = _mm256_setr_epi8(-1, -1, -1, -1, -1, -1, -1, -1, 3, 4, 5, 6, 7, 8, 9, 10,
+		                                -1, -1, -1, -1, -1, -1, -1, -1, 7, 8, 9, 10, 11, 12, 13, 14);
+		const X top = _mm256_setr_epi32(-256, -246, -1, -1, -252, -242, -1, -1);
+		for (; n >= 8; n -= 8, p += 80, a += 8) {
+			if (n >= 40) __builtin_prefetch(p + 320, 0, 0);
+			auto lower = [&](const char *s, X x) __attribute__((target("avx2"))) {
+				X d = _mm256_or_si256(_mm256_shuffle_epi8(x, even), _mm256_shuffle_epi8(digits(s + 8), odd));
+				return _mm256_madd_epi16(_mm256_maddubs_epi16(d, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+			};
+			X x = digits(p), y = digits(p + 40);
+			X high = _mm256_unpacklo_epi64(_mm256_shuffle_epi8(x, top), _mm256_shuffle_epi8(y, top));
+			X pairs = _mm256_packus_epi32(lower(p, x), lower(p + 40, y));
+			X low = _mm256_madd_epi16(pairs, _mm256_set1_epi32(0x00012710));
+			X z = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+			_mm256_storeu_si256(reinterpret_cast<X *>(a), _mm256_permute4x64_epi64(z, 0xd8));
 		}
 		for (; n; n--, p += 10) std::from_chars(p, p + 9, *a++);
 	}
@@ -3494,8 +3507,8 @@ struct Lines : fast_io_detail::ResidueParser {
 		const char *sep = q;
 		unsigned i = 0, k = std::min(n, m), budget = k / 128;
 		for (; i + 320 <= k; i += batch) {
-			__builtin_prefetch(p + 640, 0, 0);
-			__builtin_prefetch(q + 640, 0, 0);
+			__builtin_prefetch(p + 80 * batch, 0, 0);
+			__builtin_prefetch(q + 80 * batch, 0, 0);
 			if (!pair<false>(p, q, a + i, b + i, budget)) break;
 		}
 		rest(p, sep, a + i, n - i);

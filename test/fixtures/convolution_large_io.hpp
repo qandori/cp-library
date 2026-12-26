@@ -13,6 +13,99 @@ namespace convolution_large_io {
 _Pragma("GCC target(\"avx2\")")
 #pragma GCC optimize("O3")
 struct Lines : fast_io_detail::ResidueParser {
+	struct alignas(32) Order {
+		signed char bytes[2][32];
+	};
+	static constexpr auto reverse_slot = [](unsigned mask) { return mask * 1726645329u >> 24; };
+	template <bool Backward>
+	static inline constexpr auto order = [] {
+		struct {
+			Order rows[256];
+			std::uint64_t keys[256];
+		} t{};
+		for (auto &key : t.keys) key = ~std::uint64_t(0);
+		for (int i = 0; i < 81; ++i) {
+			Order row;
+			for (auto &part : row.bytes) for (auto &c : part) c = -1;
+			int start = 0;
+			if constexpr (Backward) {
+				start = 40;
+				for (int j = 0, code = i; j < 4; ++j, code /= 3) start -= 8 + code % 3;
+			}
+			std::uint64_t mask = 0;
+			for (int j = 0, code = i; j < 4; ++j, code /= 3) {
+				const int len = 7 + code % 3;
+				mask |= 1ULL << (Backward ? start : start + len);
+				const int pos = start + int(Backward);
+				if (len == 9) row.bytes[0][16 * (j / 2) + 8 + 4 * (j % 2)] = pos - 16 * (j / 2);
+				for (int k = 1; k <= std::min(8, len); ++k) row.bytes[j % 2][8 * j + 8 - k] = pos + len - k - 8 * j;
+				start += len + 1;
+			}
+			auto index = Backward ? reverse_slot(unsigned(mask)) : slot(unsigned(mask >> 8));
+			assert(t.keys[index] == ~std::uint64_t(0));
+			t.rows[index] = row;
+			t.keys[index] = mask;
+		}
+		return t;
+	}();
+	struct Parts { __m256i leading, groups; };
+	template <bool Backward>
+	[[gnu::always_inline]] static Parts split(const char *&p, std::uint64_t &mismatch) {
+		const char *base = Backward ? p - 41 : p;
+		auto a = digits(base), b = digits(base + 8);
+		const unsigned lo = separators(a), hi = separators(b);
+		const auto index = Backward ? reverse_slot(lo) : slot(hi);
+		mismatch |= (lo | (std::uint64_t(hi) << 8)) ^ order<Backward>.keys[index];
+		if constexpr (Backward) {
+			if (lo) p -= 40 - std::countr_zero(lo);
+			else mismatch = 1;
+		} else {
+			if (hi) p += 40 - std::countl_zero(hi);
+			else mismatch = 1;
+		}
+		const auto &row = order<Backward>.rows[index].bytes;
+		auto x = _mm256_shuffle_epi8(a, _mm256_load_si256(reinterpret_cast<const __m256i *>(row[0])));
+		auto y = _mm256_shuffle_epi8(b, _mm256_load_si256(reinterpret_cast<const __m256i *>(row[1])));
+		auto pairs = _mm256_maddubs_epi16(_mm256_blend_epi32(x, y, 0xcc), _mm256_set1_epi16(0x010a));
+		return {x, _mm256_madd_epi16(pairs, _mm256_set1_epi32(0x00010064))};
+	}
+	static void previous(const char *&p, unsigned &value) {
+		const char *last = p - 1;
+		do --p; while (p[-1] >= '0');
+		std::from_chars(p, last, value);
+	}
+	template <bool Backward>
+	[[gnu::always_inline]] static bool read_pair(const char *&p, const char *&q, unsigned *a, unsigned *b, unsigned &budget) {
+		const char *s = p, *t = q;
+		std::uint64_t mismatch = 0;
+		auto x = split<Backward>(s, mismatch), y = split<Backward>(t, mismatch);
+		auto high = _mm256_unpackhi_epi64(x.leading, y.leading);
+		auto low = _mm256_madd_epi16(_mm256_packus_epi32(x.groups, y.groups), _mm256_set1_epi32(0x00012710));
+		auto v = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+		v = _mm256_permute4x64_epi64(v, 0xd8);
+		if (mismatch) [[unlikely]] {
+			if (!budget) return false;
+			--budget;
+			bool bad = false;
+			if constexpr (Backward) {
+				for (int i = 3; i >= 0; --i) {
+					previous(p, a[i]);
+					previous(q, b[i]);
+				}
+			} else {
+				for (int i = 0; i < 4; ++i) {
+					a[i] = fast_io_detail::BulkInput::one(p, bad);
+					b[i] = fast_io_detail::BulkInput::one(q, bad);
+				}
+			}
+			return !bad;
+		}
+		p = s;
+		q = t;
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(a), _mm256_castsi256_si128(v));
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(b), _mm256_extracti128_si256(v, 1));
+		return true;
+	}
 	[[gnu::noipa]] static void fixed(const char *__restrict__ p, unsigned *__restrict__ a, unsigned n) {
 		using X = __m256i;
 		const X even = _mm256_setr_epi8(1, 2, 3, 4, 5, 6, 7, 8, -1, -1, -1, -1, -1, -1, -1, -1,
@@ -53,10 +146,26 @@ struct Lines : fast_io_detail::ResidueParser {
 		++q;
 		const char *sep = q;
 		unsigned i = 0, k = std::min(n, m), budget = k / 128;
-		for (; i + 320 <= k; i += batch) {
-			__builtin_prefetch(p + 80 * batch, 0, 0);
-			__builtin_prefetch(q + 80 * batch, 0, 0);
-			if (!pair<false>(p, q, a + i, b + i, budget)) break;
+		if constexpr (batch == 4) {
+#pragma GCC unroll 1
+			for (; i + 512 <= k; i += 4, k -= 4, n -= 4, m -= 4) {
+				__builtin_prefetch(p + 960, 0, 0);
+				__builtin_prefetch(q + 960, 0, 0);
+				__builtin_prefetch(sep - 960, 0, 0);
+				__builtin_prefetch(end - 960, 0, 0);
+				if (!read_pair<true>(sep, end, a + n - 4, b + m - 4, budget)) break;
+				if (!read_pair<false>(p, q, a + i, b + i, budget)) {
+					n -= 4;
+					m -= 4;
+					break;
+				}
+			}
+		} else {
+			for (; i + 320 <= k; i += batch) {
+				__builtin_prefetch(p + 80 * batch, 0, 0);
+				__builtin_prefetch(q + 80 * batch, 0, 0);
+				if (!pair<false>(p, q, a + i, b + i, budget)) break;
+			}
 		}
 		rest(p, sep, a + i, n - i);
 		rest(q, end, b + i, m - i);

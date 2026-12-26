@@ -50,6 +50,10 @@ struct Factor {
 		x ^= midpoint;
 		return dot(x, broadcast(hi)) + shrink(dot(x, broadcast(lo)));
 	}
+	V unshifted(V x) const {
+		x ^= midpoint;
+		return dot(x, broadcast(hi)) + shrink(dot(x, broadcast(lo)) + midpoint);
+	}
 };
 struct Node {
 	Factor v, w, t;
@@ -117,11 +121,11 @@ template <int rows> struct alignas(64) Block {
 			V h = x, f = c(y);
 			store(o, shrink(h + f + (midpoint + 1)));
 			store(o + 8, shrink(h - f + midpoint));
-			V e = shrink(u - midpoint), g = c(v), j = shrink(v - midpoint), l = ic(u);
-			store(p, e + g + 1);
+			V e = shrink(u), g = c.unshifted(v), j = shrink(v), l = ic.unshifted(u);
+			store(p, e + g);
 			store(p + 8, j - l);
 			store(p + 16, e - g);
-			store(p + 24, j + l + 1);
+			store(p + 24, j + l);
 		};
 		prepare(left, right, x, y, u, v, n.w, r.w);
 		prepare(left + 16, right + 32, z, t, w, s, n.t, r.t);

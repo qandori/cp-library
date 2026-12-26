@@ -142,7 +142,7 @@ prefix_sum_of_binomial_coefficient.cpp	test/binomial_prefix_sum.test.cpp
 prefix_sum_of_polynomial.cpp	test/prefix_sum_of_polynomial.test.cpp
 primality_test.cpp	test/is_prime.test.cpp
 primitive_root.cpp	test/primitive_root.test.cpp
-q_binomial_coefficient_prime_mod.cpp	test/q_binomial_coefficient_prime_mod.test.cpp
+q_binomial_coefficient_prime_mod.cpp	test/q_binomial_batch.test.cpp
 queue_operate_all_composite.cpp	test/sliding_window_aggregation.test.cpp
 range_add_range_min.cpp	test/range_add_range_min.test.cpp
 range_affine_point_get.cpp	test/range_affine_point_get.test.cpp

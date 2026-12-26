@@ -19,6 +19,8 @@ int main() {
 }
 ```
 
+上限が法より小さく、複数の組をまとめて求める場合は [QBinomialBatch](q_binomial_batch.md) も使えます。
+
 - `QBinomialMod(std::uint32_t prime, std::uint32_t q, std::int64_t max_n)` は素数 $$p=\mathrm{prime}$$、$$0\le q<p$$、上限 $$N=\mathrm{max\_n}\ge 0$$ を指定して構築します。`prime < 2`、`q >= prime`、`max_n < 0` なら `std::invalid_argument` を送出します。素数判定は行いません。
 - `mod() const` は $$p$$ を `std::uint32_t`、`max_n() const` は $$N$$ を `std::int64_t` で返します。
 - `comb(std::int64_t n, std::int64_t k) const` と `operator()(n,k) const` は $$[0,p)$$ の余りを `std::uint32_t` で返します。$$n<0$$、$$k<0$$、$$k>n$$ なら 0 を返します。それ以外で $$n>N$$ なら `std::out_of_range` を送出します。上限内で $$k=0$$ または $$k=n$$ なら 1 です。

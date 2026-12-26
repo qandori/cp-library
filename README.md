@@ -387,6 +387,7 @@
 | `math/count_bounded_increasing_sequences.hpp` | 各項に上下限がある広義単調増加列の個数 | [使い方](docs/count_bounded_increasing_sequences.md) |
 | `math/polya.hpp` | Pólya の数え上げ | [使い方](docs/polya.md) |
 | `math/q_binomial_mod.hpp` | q 二項係数（素数 mod） | [使い方](docs/q_binomial_mod.md) |
+| `math/q_binomial_batch.hpp` | q 二項係数の一括計算（素数 mod） | [使い方](docs/q_binomial_batch.md) |
 
 ### math/floor_sum
 
@@ -804,6 +805,7 @@
 | `components/prime_binomial_table.hpp` | 素数を法とする二項係数の前計算 | [使い方](docs/prime_binomial_table.md) |
 | `components/binomial_prime_power.hpp` | 素数冪を法とする二項係数 | [使い方](docs/binomial_prime_power.md) |
 | `components/binomial_batch_simd.hpp` | 二項係数の一括計算のための剰余演算 | [使い方](docs/binomial_batch_simd.md) |
+| `components/q_factorial_batch.hpp` | q 二項係数の一括計算のための積の表 | [使い方](docs/q_factorial_batch.md) |
 | `components/square_matrix_view.hpp` | 正方行列の入力と 2 項の線形結合 | [使い方](docs/square_matrix_view.md) |
 
 ### components/string

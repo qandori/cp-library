@@ -4,7 +4,7 @@ documentation_of: //components/binomial_batch_simd.hpp
 library_category: components/math
 ---
 
-[PrimeBinomialBatch](prime_binomial_batch.md) で使う内部部品です。AVX2 を使用できるビルド向けに、奇素数 $$p<2^{30}$$ を法とする 8 要素ずつの演算を提供します。
+[PrimeBinomialBatch](prime_binomial_batch.md) と [QBinomialBatch](q_binomial_batch.md) で使う内部部品です。AVX2 を使用できるビルド向けに、奇素数 $$p<2^{30}$$ を法とする 8 要素ずつの演算を提供します。
 
 `binomial_batch_detail::Ring(p)` は `std::uint32_t` の法を受け取ります。`prod(a, b)` は各要素について $$ab/2^{32}\bmod p$$ に合同な $$[0,2p)$$ の値を返します。`a` と `b` は各要素が $$[0,2p)$$ の `__m256i` です。`norm(a)` は各要素を $$[0,p)$$ に直します。
 

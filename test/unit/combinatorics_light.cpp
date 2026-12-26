@@ -55,9 +55,11 @@ template<class M> void prefix_cases(int limit) {
 		}
 		for (int k = n + 1; k > 0 && k <= limit; --k) row[k] += row[k - 1];
 	}
-	for (int block : {0, 1, 7, 1000000000}) {
+	std::vector<std::pair<int, int>> batch(queries.begin(), queries.end());
+	for (int block : {0, 1, 7, 64, 73, 1000000000}) {
 		light_combinatorics::BinomialPrefixSum<M> sum(limit, block);
 		assert(sum.max_n() == limit && sum.block_size() > 0);
+		assert(sum.query_batch(batch) == answers);
 		for (std::size_t i = 0; i < queries.size(); ++i) {
 			auto [n, k] = queries[i];
 			assert(sum.query(n, k) == answers[i]);

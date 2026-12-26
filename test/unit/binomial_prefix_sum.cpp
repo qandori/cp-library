@@ -32,6 +32,16 @@ template<class Mint> void exhaustive(int limit) {
 	for (int block : {0, 1, 2, 3, 7, 31, 1000000000, std::numeric_limits<int>::max()}) {
 		BinomialPrefixSum<Mint> online(limit, block);
 		assert(online.max_n() == limit && online.block_size() >= 1);
+		std::vector<std::pair<int, int>> line;
+		for (int k = -1; k <= limit + 2; ++k) line.emplace_back(limit, k);
+		auto row = online.query_batch(line);
+		for (int k = -1; k <= limit + 2; ++k) assert(row[k + 1] == pascal[limit][std::clamp(k, 0, limit + 1)]);
+		for (int k : {std::numeric_limits<int>::min(), -1, 0, 1, 2, 7, 11, std::numeric_limits<int>::max()}) {
+			line.clear();
+			for (int n = 0; n <= limit; ++n) line.emplace_back(n, k);
+			auto col = online.query_batch(line);
+			for (int n = 0; n <= limit; ++n) assert(col[n] == pascal[n][std::clamp(k, 0, n + 1)]);
+		}
 		for (std::size_t i = 0; i < queries.size(); ++i) assert(online.query(queries[i].first, queries[i].second) == expected[i]);
 		for (int n = 0; n <= limit; ++n)
 			for (int l = -1; l <= n + 1; ++l) {
@@ -70,7 +80,37 @@ template<class Mint> void rebuild_cases(int limit) {
 		}
 }
 
+void batch_cases() {
+	auto pascal = binomial_prefix_sum_pascal<mint>(1100);
+	BinomialPrefixSum<> sum;
+	std::mt19937 rng(721099);
+	for (int width : {63, 64, 65, 79, 95, 96, 127, 128, 129, 191, 255, 256, 257, 447, 511, 512, 513}) {
+		for (int limit : {width - 2, width - 1, width, 2 * width - 1, 1100, 17}) {
+			sum.build(limit, width);
+			assert(sum.query_batch({}).empty());
+			std::vector<std::pair<int, int>> queries = {
+				{0, 0}, {0, 1}, {limit, -1}, {limit, std::numeric_limits<int>::min()},
+				{limit, std::numeric_limits<int>::max()}, {limit, 1}, {limit, 1}
+			};
+			for (int k = 0; k <= limit + 1; ++k) queries.emplace_back(limit, k);
+			for (int i = 0; i < 2000; ++i) {
+				int n = rng() % (limit + 1);
+				queries.emplace_back(n, int(rng() % (n + 8)) - 3);
+			}
+			auto copy = sum;
+			auto values = sum.query_batch(queries);
+			assert(values.size() == queries.size());
+			for (std::size_t i = 0; i < queries.size(); ++i) {
+				auto [n, k] = queries[i];
+				assert(values[i] == pascal[n][std::clamp(k, 0, n + 1)]);
+				assert(values[i] == copy.query(n, k));
+			}
+		}
+	}
+}
+
 int main() {
+	batch_cases();
 	rebuild_cases<mint>(127);
 	rebuild_cases<Field<2, false>>(1);
 	rebuild_cases<Field<17, false>>(16);
@@ -108,6 +148,10 @@ int main() {
 		queries.emplace_back(row, k);
 	}
 	auto answers = binomial_prefix_sum_baseline(queries);
+	std::vector<std::pair<int, int>> batch;
+	for (auto [n, k] : queries) batch.emplace_back(n, int(std::clamp<std::int64_t>(k, -1, n + 2)));
+	assert(answers == online.query_batch(batch));
+	assert(online.query_batch(std::span(batch).first(1)).front() == answers.front());
 	for (std::size_t i = 0; i < queries.size(); ++i) assert(answers[i] == online.query(queries[i].first, queries[i].second));
 	std::vector<std::pair<int, int>> ranges;
 	for (int i = 0; i < 3000; ++i) {

@@ -365,8 +365,8 @@
 
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
-| `math/binomial_prefix_sum.hpp` | 二項係数の先頭区間和 | [使い方](docs/binomial_prefix_sum.md) |
-| `math/binomial_prefix_sum_light.hpp` | 軽量版の二項係数の先頭区間和 | [使い方](docs/binomial_prefix_sum_light.md) |
+| `math/binomial_prefix_sum.hpp` | 二項係数の累積和 | [使い方](docs/binomial_prefix_sum.md) |
+| `math/binomial_prefix_sum_light.hpp` | 軽量な二項係数の累積和 | [使い方](docs/binomial_prefix_sum_light.md) |
 | `math/binomial_prefix_sum_incremental.hpp` | 二項係数の先頭区間和（差分更新） | [使い方](docs/binomial_prefix_sum_incremental.md) |
 | `math/binomial_prefix_sum_incremental_light.hpp` | 軽量版の二項係数の先頭区間和 差分更新 | [使い方](docs/binomial_prefix_sum_incremental_light.md) |
 | `math/binomial_mod.hpp` | 任意 mod の二項係数・素数冪・合成数法 | [使い方](docs/binomial_mod.md) |
@@ -792,6 +792,7 @@
 | `components/fixed_size_subset_sum.hpp` | 個数指定の部分和集合の NTT・厳密判定 | [使い方](docs/fixed_size_subset_sum_core.md) |
 | `components/ordered_midpoint.hpp` | 順序付き整数区間の中点 | [使い方](docs/ordered_midpoint.md) |
 | `components/binomial_prefix_incremental_core.hpp` | 二項係数の累積和の差分更新部品 | [使い方](docs/binomial_prefix_incremental_core.md) |
+| `components/binomial_prefix_columns.hpp` | 二項係数の累積和の列ごとの前計算 | [使い方](docs/binomial_prefix_columns.md) |
 | `components/binomial_prefix_online.hpp` | 二項係数の累積和のオンライン処理部品 | [使い方](docs/binomial_prefix_online.md) |
 | `components/floor_quotients.hpp` | 整数商の列挙・添字 | [使い方](docs/floor_quotients.md) |
 | `components/dirichlet_mint.hpp` | mint の Dirichlet 積と逆元の累積和 | [使い方](docs/dirichlet_mint.md) |

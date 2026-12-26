@@ -105,7 +105,6 @@ struct Blocks {
 _Pragma("GCC target(\"avx2,popcnt\")")
 #pragma GCC optimize("O3")
 struct Graph {
-	static constexpr U block = 32;
 	U n, m;
 	Storage storage;
 	L *record;
@@ -135,20 +134,6 @@ struct Graph {
 		record[u] = y;
 	}
 	void add_edge(U u, U v) { append(record, degree, extra, spill, u, v); }
-	[[gnu::noinline]] void link(const U *buf, const U *next) {
-		auto *__restrict a = record;
-		auto *__restrict d = degree;
-		auto *__restrict ext = extra;
-		U used = spill;
-		for (U i = 0; i < block * 2; i += 8) {
-			for (U j = 0; j < 8; j += 2) __builtin_prefetch(a + next[i + j], 1);
-			append(a, d, ext, used, buf[i], buf[i + 1]);
-			append(a, d, ext, used, buf[i + 2], buf[i + 3]);
-			append(a, d, ext, used, buf[i + 4], buf[i + 5]);
-			append(a, d, ext, used, buf[i + 6], buf[i + 7]);
-		}
-		spill = used;
-	}
 	template <class F> inline void each(U u, L x, F f) {
 		auto *ext = extra;
 		f((x & mask) ^ u);

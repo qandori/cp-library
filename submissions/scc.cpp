@@ -279,7 +279,6 @@ struct Blocks {
 _Pragma("GCC target(\"avx2,popcnt\")")
 #pragma GCC optimize("O3")
 struct Graph {
-	static constexpr U block = 32;
 	U n, m;
 	Storage storage;
 	L *record;
@@ -309,20 +308,6 @@ struct Graph {
 		record[u] = y;
 	}
 	void add_edge(U u, U v) { append(record, degree, extra, spill, u, v); }
-	[[gnu::noinline]] void link(const U *buf, const U *next) {
-		auto *__restrict a = record;
-		auto *__restrict d = degree;
-		auto *__restrict ext = extra;
-		U used = spill;
-		for (U i = 0; i < block * 2; i += 8) {
-			for (U j = 0; j < 8; j += 2) __builtin_prefetch(a + next[i + j], 1);
-			append(a, d, ext, used, buf[i], buf[i + 1]);
-			append(a, d, ext, used, buf[i + 2], buf[i + 3]);
-			append(a, d, ext, used, buf[i + 4], buf[i + 5]);
-			append(a, d, ext, used, buf[i + 6], buf[i + 7]);
-		}
-		spill = used;
-	}
 	template <class F> inline void each(U u, L x, F f) {
 		auto *ext = extra;
 		f((x & mask) ^ u);
@@ -767,10 +752,6 @@ inline constexpr auto table = [] {
 	s = r.ptr + (r.ptr != end);
 	return val;
 }
-struct Buffer {
-	static constexpr int size = Graph::block;
-	U data[size * 2];
-};
 template <bool exact> inline __m256i parse2(const char *&p, U &bad) {
 	auto x = _mm256_sub_epi8(_mm256_loadu_si256((const __m256i *)p), _mm256_set1_epi8('0'));
 	U m = _mm256_movemask_epi8(x);
@@ -806,20 +787,34 @@ inline const char *split(const char *p, const char *end) {
 [[gnu::noinline]] inline void parse(Graph &g, const char *s, const char *end) {
 	auto middle = split(s, end);
 	auto p = s, q = middle;
-	alignas(64) Buffer buf[2];
-	U z = 0;
-	bool have = false;
-	while (middle - p >= 8 * Buffer::size + 32 && end - q >= 8 * Buffer::size + 32) {
-		auto v = buf[z].data;
-		__builtin_prefetch(p + 8 * Buffer::size);
-		__builtin_prefetch(q + 8 * Buffer::size);
+	constexpr int count = 40;
+	alignas(64) U buf[2 * count];
+	auto ready = [&] { return middle - p >= 8 * count + 32 && end - q >= 8 * count + 32; };
+	if (ready()) {
+		for (int j = 0; j < 2 * count; j += 8) block(p, q, buf + j);
+		auto *__restrict a = g.record;
+		auto *__restrict d = g.degree;
+		auto *__restrict ext = g.extra;
+		U used = g.spill;
+		while (ready()) {
 #pragma GCC unroll 1
-		for (int i = 0; i < Buffer::size * 2; i += 8) block(p, q, v + i);
-		if (have) g.link(buf[z ^ 1].data, v);
-		have = true;
-		z ^= 1;
+			for (int j = 0; j < 2 * count; j += 16) {
+				__builtin_prefetch(p + 128);
+				__builtin_prefetch(q + 128);
+#pragma GCC unroll 2
+				for (int i = j; i < j + 16; i += 8) {
+					alignas(32) U next[8];
+					block(p, q, next);
+#pragma GCC unroll 4
+					for (int h = 0; h < 8; h += 2) Graph::append(a, d, ext, used, buf[i + h], buf[i + h + 1]);
+					for (int h = 0; h < 8; h += 2) __builtin_prefetch(a + next[h], 1);
+					std::memcpy(buf + i, next, sizeof next);
+				}
+			}
+		}
+		for (int i = 0; i < 2 * count; i += 2) Graph::append(a, d, ext, used, buf[i], buf[i + 1]);
+		g.spill = used;
 	}
-	if (have) g.link(buf[z ^ 1].data, buf[z ^ 1].data);
 	while (p < middle) {
 		U u = read(p, middle), v = read(p, middle);
 		g.add_edge(u, v);

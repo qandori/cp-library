@@ -561,6 +561,7 @@
 | `tree/link_cut_tree.hpp` | Link Cut Tree | [使い方](docs/link_cut_tree.md) |
 | `tree/edge_link_cut_tree.hpp` | 辺重み・方向付きの Link Cut Tree | [使い方](docs/edge_link_cut_tree.md) |
 | `tree/top_tree.hpp` | Top Tree・辺の追加削除と木 DP | [使い方](docs/top_tree.md) |
+| `tree/offline_dynamic_forest_sum.hpp` | 動的森の連結成分和・部分木和（クエリ先読み） | [使い方](docs/offline_dynamic_forest_sum.md) |
 
 ### tree/query
 

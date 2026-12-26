@@ -23,11 +23,14 @@ int main() {
 		check(values);
 		values.pop_back();
 	}
-	constexpr U blocks = p / (2 * step);
-	for (U k : {1u, 2u, 3u, 4u, 7u, 8u, 9u, 16u, 24u, 31u, 32u, 33u, 64u, 512u, 514u,
-	            blocks - 32, blocks - 8, blocks - 2, blocks}) {
-		for (U d : {0u, 1u, 7u, 8u, 15u, 16u, step / 2 - 1, step / 2, step / 2 + 1}) {
-			for (U n : {k * step - d, k * step + d}) {
+	constexpr U divisions = 196608, blocks = divisions / 2;
+	auto point = [](U k) { return U(std::uint64_t(k) * p / divisions); };
+	for (U k : {1u,     2u,     3u,     4u,     7u,     8u,          9u,         16u,        24u,        27u,
+	            31u,    32u,    33u,    63u,    64u,    65u,         81u,        512u,       514u,       32767u,
+	            32768u, 32769u, 65535u, 65536u, 65537u, blocks - 32, blocks - 8, blocks - 2, blocks - 1, blocks}) {
+		U center = point(k), mid = (point(k) + point(k + 1)) / 2;
+		for (U d : {0u, 1u, 7u, 8u, 15u, 16u, mid - center - 1, mid - center, mid - center + 1, mid - center + 2}) {
+			for (U n : {center - d, center + d}) {
 				values.push_back(n);
 				values.push_back(p - 1 - n);
 			}
@@ -36,6 +39,11 @@ int main() {
 	std::mt19937 rng(98436);
 	for (int i = 0; i < 257; ++i) values.push_back(rng() % p);
 	check(values);
+	auto repeated = values;
+	while (repeated.size() < 8192) repeated.insert(repeated.end(), values.begin(), values.end());
+	auto all = factorial_mod_batch(repeated);
+	auto part = factorial_mod_batch(values);
+	for (std::size_t i = 0; i < all.size(); ++i) assert(all[i] == part[i % part.size()]);
 
 	std::vector<U> small(2 * step + 1);
 	for (U i = 0; i < small.size(); ++i) small[i] = i;

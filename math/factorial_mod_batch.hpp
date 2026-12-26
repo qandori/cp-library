@@ -15,9 +15,10 @@ namespace factorial_mod_batch_detail {
 using U = std::uint32_t;
 using W = std::uint64_t;
 inline constexpr U P = 998244353, half = P / 2, halfcnt = half / stride;
-static_assert(half % stride == 0 && halfcnt % 64 == 0 && stride % 16 == 0);
+inline constexpr bool subdivided = stride == 5088;
+static_assert(subdivided || (half % stride == 0 && halfcnt % 64 == 0 && stride % 16 == 0));
 inline constexpr U last_index = halfcnt / 64 * 43;
-static_assert(sizeof(packed) == 5 * (last_index + 1) + 4);
+static_assert(sizeof(packed) == 5 * (subdivided ? 36868 : last_index + 1) + 4);
 
 constexpr U power(U x, U e) {
 	U r = 1;
@@ -42,6 +43,78 @@ inline U table(U i) {
 }
 
 inline constexpr U middle_factorial = 911660635;
+
+namespace subdivision {
+inline constexpr U h = 98304, side = 65536;
+template <class T> inline constexpr T index(T m) { return (3 * m + 7616) / 15232; }
+template <class T> inline constexpr T point(T k) { return (15232 * k + (k >> 16)) / 3; }
+constexpr U mul(U a, U b) { return W(a) * b % P; }
+struct Powers {
+	U low[256]{}, high[129]{};
+	constexpr Powers(U base) {
+		U step = power(base, 15232);
+		low[0] = high[0] = 1;
+		for (U i = 1; i < 256; ++i) low[i] = mul(low[i - 1], step);
+		step = mul(low[255], step);
+		for (U i = 1; i < 129; ++i) high[i] = mul(high[i - 1], step);
+	}
+	constexpr U operator()(U n) const { return mul(low[n & 255], high[n >> 8]); }
+};
+inline constexpr Powers powers2(2), powers3(3);
+struct Fraction {
+	U a, b;
+};
+inline Fraction twice(U k, Fraction x, Fraction y) {
+	constexpr U init[] = {middle_factorial, mul(middle_factorial, power(2, 5077)),
+	                      mul(middle_factorial, power(2, 10154)), mul(middle_factorial, power(2, 10155))};
+	U i = k % 3;
+	U c = mul(init[i == 2 && k >= side ? 3 : i], powers2(k / 3));
+	if ((point(k) + 1) & 2) c = P - c;
+	return {mul(mul(x.a, y.b), c), mul(x.b, y.a)};
+}
+inline Fraction triple(U i, Fraction x, Fraction y, Fraction z) {
+	U c = powers3(i);
+	if (!(point(side - i) & 1)) c = P - c;
+	return {mul(mul(x.a, y.a), mul(z.b, c)), mul(mul(x.b, y.b), z.a)};
+}
+constexpr bool stored(U k) { return k % 2 && (k % 3 || ((k + 1) & 15) <= 2); }
+inline Fraction seed(U i) { return {table(i), (W(1) << 32) % P}; }
+template <class T> inline T nearest(T m, bool sparse) {
+	T k = index(m);
+	if (sparse) k = (((k & 31u) == 0u) & ((k & 32767u) != 0u)) ? 2 * (3 * m / 30464) + 1 : k;
+	return k;
+}
+inline Fraction sample(U k) {
+	static constexpr auto rank = [] {
+		std::array<U, 48> r{};
+		for (U i = 1; i < 48; ++i) r[i] = r[i - 1] + stored(i - 1);
+		return r;
+	}();
+	if (k % 32768 == 0) return seed(36864 + k / 32768);
+	if (k % 2 == 0) return twice(k, sample(k / 2), sample(h - k / 2));
+	if (stored(k)) return seed(18 * (k / 48) + rank[k % 48]);
+	U i = k / 3;
+	return triple(i, sample(i), sample(side + i), sample(side - i));
+}
+struct Grid {
+	alignas(64) Fraction data[h + 1];
+	Grid() {
+		U pos = 0;
+		for (U k = 1; k < h; k += 2)
+			if (stored(k)) data[k] = seed(pos++);
+		for (U k = 0; k <= h; k += 32768) data[k] = seed(pos++);
+		for (U d : {1u, 15u, 3u, 13u, 7u, 9u})
+			for (U i = d; i < 32768; i += 16) data[3 * i] = triple(i, data[i], data[side + i], data[side - i]);
+		for (U t = 2; t < 32768; t *= 2)
+			for (U k = t; k < h; k += 2 * t) data[k] = twice(k, data[k / 2], data[h - k / 2]);
+	}
+};
+inline const Grid &grid() {
+	static const Grid g;
+	return g;
+}
+}
+
 inline constexpr auto scale = [] {
 	struct Powers {
 		U lo[512], hi[halfcnt / 512 + 1];
@@ -63,12 +136,21 @@ template <class T> inline T packed_index(T x) { return x - ((x + 1) >> 2) - ((x 
 
 inline U scalar(U n) {
 	if (n >= P) return 0;
-	U m = std::min(n, P - 1 - n), k = (m + stride / 2) / stride;
-	bool missing = omitted(k);
-	U i = packed_index(missing ? k / 2 : k);
-	U a = missing ? factor(i, k) : table(i);
-	U b = table(missing ? last_index - i : 0);
-	U marker = k * stride;
+	U m = std::min(n, P - 1 - n), marker, a, b;
+	if constexpr (subdivided) {
+		U k = subdivision::nearest(m, true);
+		marker = subdivision::point(k);
+		auto v = subdivision::sample(k);
+		a = v.a;
+		b = v.b;
+	} else {
+		U k = (m + stride / 2) / stride;
+		bool missing = omitted(k);
+		U i = packed_index(missing ? k / 2 : k);
+		a = missing ? factor(i, k) : table(i);
+		b = table(missing ? last_index - i : 0);
+		marker = k * stride;
+	}
 	U &product = m < marker ? b : a;
 	for (U x = std::min(m, marker) + 1; x <= std::max(m, marker); ++x) product = W(product) * x % P;
 	if (n > half) {
@@ -81,13 +163,13 @@ inline U scalar(U n) {
 #if CP_GNU_X86 && defined(__AVX2__)
 using Ops = mint_detail::SimdOps;
 using V = Ops::I8;
-inline constexpr U cap = 32, blocks = stride / 32 + 1;
+inline constexpr U cap = 32, span = (subdivided ? 2 : 1) * stride, blocks = span / 32 + 1;
 constexpr U mont(U x) { return (W(x) << 32) % P; }
 constexpr U sub(U a, U b) { return a >= b ? a - b : a + (P - b); }
 inline constexpr auto coeffs = [] {
 	struct Coeff {
 		U row[7][5]{};
-		U tail[stride / 16]{};
+		U tail[span / 16]{};
 	};
 	Coeff out{};
 	U c[9][5]{}, leading[9]{};
@@ -208,23 +290,35 @@ inline void finish(U *ans, U *den, U len) {
 	}
 }
 inline void solve(std::span<const U> nums, U *ans) {
+	const bool sparse = subdivided && nums.size() < 8192;
+	const auto *grid = subdivided && !sparse ? &subdivision::grid() : nullptr;
 	U size[blocks]{};
 	std::array<Batch, blocks> buckets{};
 	U len = U(nums.size() + 7) & ~7u;
 	auto den = std::make_unique_for_overwrite<U[]>(len + 1);
 	for (U i = nums.size(); i < len; ++i) den[i] = mont(1);
+	constexpr U ahead = subdivided ? 64 : 32;
 	for (U i = 0; i < nums.size(); i += 8) {
-		if (i + 40 <= nums.size()) {
-			UV u = (UV)Ops::load8(nums.data() + i + 32);
+		if (i + ahead + 8 <= nums.size()) {
+			UV u = (UV)Ops::load8(nums.data() + i + ahead);
 			u = u < P ? u : 0u;
 			UV b = u > half ? P - 1 - u : u;
-			UV z = (b + stride / 2) / stride;
-			IV miss = omitted(z);
-			UV u1 = ((miss ? (z >> 1) : z) * 43) >> 6;
-			UV u2 = miss ? last_index - u1 : 0u;
-			for (U j = 0; j < 8; j++) {
-				__builtin_prefetch(&packed[u1[j] * 5]);
-				__builtin_prefetch(&packed[u2[j] * 5]);
+			if constexpr (subdivided) {
+				if (!sparse) {
+					UV z = subdivision::index(b);
+					for (U j = 0; j < 8; j++) {
+						__builtin_prefetch(grid->data + z[j]);
+					}
+				}
+			} else {
+				UV z = (b + stride / 2) / stride;
+				IV miss = omitted(z);
+				UV u1 = ((miss ? (z >> 1) : z) * 43) >> 6;
+				UV u2 = miss ? last_index - u1 : 0u;
+				for (U j = 0; j < 8; j++) {
+					__builtin_prefetch(&packed[u1[j] * 5]);
+					__builtin_prefetch(&packed[u2[j] * 5]);
+				}
 			}
 		}
 		alignas(32) U xs[8], rem[8], bs[8], tmp[8]{};
@@ -237,8 +331,14 @@ inline void solve(std::span<const U> nums, U *ans) {
 		UV raw = (UV)Ops::load8(p);
 		UV n = raw < P ? raw : 0u;
 		UV m = n > half ? P - 1 - n : n;
-		UV k = (m + stride / 2) / stride;
-		UV marker = k * stride;
+		UV k, marker;
+		if constexpr (subdivided) {
+			k = subdivision::nearest(m, sparse);
+			marker = subdivision::point(k);
+		} else {
+			k = (m + stride / 2) / stride;
+			marker = k * stride;
+		}
 		IV rev = m < marker;
 		UV d = (UV)_mm256_abs_epi32((V)(m - marker));
 		UV r = d & 7;
@@ -258,15 +358,28 @@ inline void solve(std::span<const U> nums, U *ans) {
 		UV res = (UV)_mm256_min_epu32(product, _mm256_sub_epi32(product, broadcast(P)));
 		res = sign ? P - res : res;
 		res = raw < P ? res : 0u;
-		IV miss = omitted(k);
-		UV i1 = packed_index(miss ? (k >> 1) : k), i2 = miss ? last_index - i1 : 0u;
+		IV miss;
+		UV i1, i2;
+		if constexpr (!subdivided) {
+			miss = omitted(k);
+			i1 = packed_index(miss ? (k >> 1) : k);
+			i2 = miss ? last_index - i1 : 0u;
+		}
 		alignas(32) U side[8], bases[8];
-		Ops::store8(side, (V)i2);
-		V lo = _mm256_i32gather_epi32((const int *)scale.lo, (V)(k & 511), 4);
-		V hi = _mm256_i32gather_epi32((const int *)scale.hi, (V)(k >> 9), 4);
-		for (U j = 0; j < 8; ++j) bases[j] = table(i1[j]);
-		V base = Ops::load8(bases);
-		Ops::store8(bases, _mm256_blendv_epi8(base, mul(mul(lo, hi), base), (V)miss));
+		if constexpr (subdivided) {
+			for (U j = 0; j < 8; ++j) {
+				auto v = sparse ? subdivision::sample(k[j]) : grid->data[k[j]];
+				bases[j] = v.a;
+				side[j] = v.b;
+			}
+		} else {
+			Ops::store8(side, (V)i2);
+			V lo = _mm256_i32gather_epi32((const int *)scale.lo, (V)(k & 511), 4);
+			V hi = _mm256_i32gather_epi32((const int *)scale.hi, (V)(k >> 9), 4);
+			for (U j = 0; j < 8; ++j) bases[j] = table(i1[j]);
+			V base = Ops::load8(bases);
+			Ops::store8(bases, _mm256_blendv_epi8(base, mul(mul(lo, hi), base), (V)miss));
+		}
 		Ops::store8(xs, (V)x);
 		Ops::store8(rem, (V)(res | (d << 28 & 0x80000000u)));
 		Ops::store8(bs, (V)(d >> 4));
@@ -276,7 +389,7 @@ inline void solve(std::span<const U> nums, U *ans) {
 			auto &z = buckets[s];
 			z.starts[pos] = rem[j];
 			z.base[pos] = bases[j];
-			z.other[pos] = table(side[j]);
+			z.other[pos] = subdivided ? side[j] : table(side[j]);
 			z.idx[pos] = i + j;
 			z.x[pos] = xs[j];
 			if (pos == cap - 1) {

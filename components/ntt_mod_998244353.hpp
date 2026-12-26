@@ -425,7 +425,7 @@ struct Engine {
 				continue;
 			}
 			for (U i = 0; i < k; i += 4) {
-				auto transpose = [](V x) {
+				auto transpose = [&](V x) {
 					auto order = _mm256_setr_epi8(0, 1, 4, 5, 2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15, 0, 1, 4, 5,
 					                              2, 3, 6, 7, 8, 9, 12, 13, 10, 11, 14, 15);
 					return V(_mm256_shuffle_epi8(__m256i(x), order));
@@ -510,7 +510,7 @@ struct Head {
 		};
 		auto save = [&](U i, V x, V y, V z, V t) {
 			V p = q(x + y), r = q(x - y), u = q(z + t), v = qi(t - z);
-			auto canon = [](V x) {
+			auto canon = [&](V x) {
 				x = shrink(x);
 				return V(_mm256_min_epu32(__m256i(x), __m256i(x + P)));
 			};

@@ -571,6 +571,7 @@
 | `tree/lca.hpp` | LCA | [使い方](docs/lca.md) |
 | `tree/path_product.hpp` | 頂点値更新・順序付き経路積 | [使い方](docs/path_product.md) |
 | `tree/contour_sum.hpp` | 頂点値更新・距離区間の和 | [使い方](docs/contour_sum.md) |
+| `tree/tree_path_affine_sum.hpp` | 木上の一次関数合成の総和（頂点・辺更新） | [使い方](docs/tree_path_affine_sum.md) |
 | `tree/subtree_index.hpp` | 親配列から部分木の区間番号を構築 | [使い方](docs/subtree_index.md) |
 | `tree/tree_mo.hpp` | 木上の Mo's Algorithm・頂点値／辺値の経路クエリ | [使い方](docs/tree_mo.md) |
 | `tree/static_top_tree.hpp` | Static Top Tree・動的な木 DP（応用） | [使い方](docs/static_top_tree.md) |
@@ -822,6 +823,7 @@
 | --- | --- | --- |
 | `components/link_cut_tree_core.hpp` | Link Cut Tree の共通処理 | [使い方](docs/link_cut_tree_core.md) |
 | `components/path_rope.hpp` | 動的木のパスを表す平衡二分木 | [使い方](docs/path_rope.md) |
+| `components/weighted_heavy_paths.hpp` | Heavy Path の重み付き二分木 | [使い方](docs/weighted_heavy_paths.md) |
 | `components/static_top_tree_structure.hpp` | Static Top Tree の構造 | [使い方](docs/static_top_tree_structure.md) |
 | `components/level_ancestor.hpp` | 指定した深さの祖先 | [使い方](docs/level_ancestor.md) |
 | `components/tree_hash_core.hpp` | 木ハッシュの共通部品 | [使い方](docs/tree_hash_core.md) |

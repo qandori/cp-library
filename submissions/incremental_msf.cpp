@@ -20,6 +20,7 @@
 
 
 #line 5 "components/am_tree.hpp"
+#include <algorithm>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -31,6 +32,51 @@ template<class Key, auto less> class Tree {
 	struct Node { int parent = 0, size = 1; Key key{}; };
 	std::vector<Node> nodes_;
 	int components_ = 0;
+	std::int64_t remaining_ = 0;
+	static std::int64_t budget(int n) { return std::int64_t(n) * 16; }
+	void prepare_sizes() {
+		if (!remaining_) return;
+		remaining_ = 0;
+		if (components_ == size()) return;
+		for (int v = 1; v <= size(); ++v) {
+			if (int p = nodes_[v].parent) nodes_[p].size += nodes_[v].size;
+		}
+	}
+	void account(int steps) {
+		remaining_ = std::min(remaining_ + 8, budget(size()));
+		if (remaining_ <= steps) prepare_sizes();
+		else remaining_ -= steps;
+	}
+	std::optional<Key> insert_ordered(int x, int y, Key key) {
+		int steps = 0;
+		while (x != y) {
+			++steps;
+			int lo = std::min(x, y);
+			y = std::max(x, y);
+			x = lo;
+			auto& a = nodes_[x];
+			int p = a.parent;
+			if (p == y) {
+				if (less(key, a.key)) std::swap(key, a.key);
+				break;
+			}
+			if (less(a.key, key)) {
+				const auto& b = nodes_[p];
+				a.parent = p = less(b.key, a.key) ? b.parent : p;
+			} else {
+				a.parent = y;
+				std::swap(a.key, key);
+				if (!p) {
+					--components_;
+					account(steps);
+					return std::nullopt;
+				}
+			}
+			x = p;
+		}
+		account(steps);
+		return key;
+	}
 	static std::size_t count(int n) {
 		assert(0 <= n && n < std::numeric_limits<int>::max());
 		return std::size_t(n) + 1;
@@ -67,28 +113,10 @@ template<class Key, auto less> class Tree {
 		return best;
 	}
 
-  public:
-	explicit Tree(int n = 0) : nodes_(count(n)), components_(n) { nodes_[0].size = 0; }
-	Tree(const Tree&) = default;
-	Tree& operator=(const Tree&) = default;
-	Tree(Tree&& other) noexcept : nodes_(std::move(other.nodes_)), components_(std::exchange(other.components_, 0)) { other.nodes_.clear(); }
-	Tree& operator=(Tree&& other) noexcept {
-		if (this != &other) {
-			nodes_ = std::move(other.nodes_);
-			components_ = std::exchange(other.components_, 0);
-			other.nodes_.clear();
-		}
-		return *this;
-	}
-	int size() const { return nodes_.empty() ? 0 : int(nodes_.size()) - 1; }
-	int component_count() const { return components_; }
-	void clear() {
-		int n = size();
-		nodes_.assign(std::size_t(n) + 1, Node{});
-		nodes_[0].size = 0;
-		components_ = n;
-	}
-	std::optional<Key> insert(int u, int v, Key key) {
+#if defined(__GNUC__) || defined(__clang__)
+	[[gnu::noinline]]
+#endif
+	std::optional<Key> insert_balanced(int u, int v, Key key) {
 		++u, ++v;
 		calibrate(u), calibrate(v);
 		perch(v, 0), perch(u, v);
@@ -104,8 +132,57 @@ template<class Key, auto less> class Tree {
 		--components_;
 		return std::nullopt;
 	}
+
+  public:
+	explicit Tree(int n = 0) : nodes_(count(n)), components_(n) { nodes_[0].size = 0; }
+	Tree(int n, Key upper) : nodes_(count(n), Node{0, 1, upper}), components_(n), remaining_(budget(n)) {
+		nodes_[0].size = 0;
+	}
+	Tree(const Tree&) = default;
+	Tree& operator=(const Tree&) = default;
+	Tree(Tree&& other) noexcept : nodes_(std::move(other.nodes_)), components_(std::exchange(other.components_, 0)),
+		remaining_(std::exchange(other.remaining_, 0)) { other.nodes_.clear(); }
+	Tree& operator=(Tree&& other) noexcept {
+		if (this != &other) {
+			nodes_ = std::move(other.nodes_);
+			components_ = std::exchange(other.components_, 0);
+			remaining_ = std::exchange(other.remaining_, 0);
+			other.nodes_.clear();
+		}
+		return *this;
+	}
+	int size() const { return nodes_.empty() ? 0 : int(nodes_.size()) - 1; }
+	int component_count() const { return components_; }
+	void clear() {
+		int n = size();
+		nodes_.assign(std::size_t(n) + 1, Node{});
+		nodes_[0].size = 0;
+		components_ = n;
+		remaining_ = 0;
+	}
+	void clear(Key upper) {
+		int n = size();
+		nodes_.assign(std::size_t(n) + 1, Node{0, 1, upper});
+		nodes_[0].size = 0;
+		components_ = n;
+		remaining_ = budget(n);
+	}
+	void prefetch(int v, int depth) const {
+#if defined(__GNUC__) || defined(__clang__)
+		++v;
+		while (depth--) v = nodes_[v].parent;
+		__builtin_prefetch(&nodes_[v]);
+#else
+		(void)v, (void)depth;
+#endif
+	}
+	std::optional<Key> insert(int u, int v, Key key) {
+		if (remaining_) return insert_ordered(u + 1, v + 1, key);
+		return insert_balanced(u, v, key);
+	}
 	std::optional<Key> path_max(int u, int v) {
 		if (u == v) return std::nullopt;
+		prepare_sizes();
 		++u, ++v;
 		calibrate(u), calibrate(v);
 		int best = maximum(u, v);
@@ -113,6 +190,7 @@ template<class Key, auto less> class Tree {
 		return nodes_[best].key;
 	}
 	int component_size(int v) {
+		prepare_sizes();
 		++v;
 		calibrate(v);
 		while (nodes_[v].parent) v = nodes_[v].parent;
@@ -127,6 +205,7 @@ template<class Key, auto less> class Tree {
 
 #line 5 "graph/incremental_msf.hpp"
 #include <bit>
+#include <span>
 #include <type_traits>
 
 template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF {
@@ -138,6 +217,7 @@ template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF
 	using cost_type = Cost;
 	using sum_type = Sum;
 	struct Edge { Cost cost; int id; };
+	struct InputEdge { int u, v; Cost cost; };
 
   private:
 	using Unsigned = std::make_unsigned_t<Cost>;
@@ -155,6 +235,7 @@ template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF
 		if constexpr (sizeof(Cost) <= 4) return a < b;
 		else return a.cost < b.cost || (a.cost == b.cost && a.id < b.id);
 	}
+	static Key upper() { return pack(std::numeric_limits<Cost>::max(), std::numeric_limits<int>::max()); }
 	am_tree_detail::Tree<Key, less> tree_;
 	int insertions_ = 0, refresh_ = 0;
 	Sum total_ = 0;
@@ -162,12 +243,36 @@ template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF
 	void vertex([[maybe_unused]] int v) const { assert(0 <= v && v < size()); }
 	void update_total(Cost added, Cost removed = 0) {
 		__int128_t next = __int128_t(total_) + __int128_t(added) - __int128_t(removed);
-		assert(std::numeric_limits<Sum>::min() <= next && next <= std::numeric_limits<Sum>::max());
+		if constexpr (std::numeric_limits<Sum>::digits < std::numeric_limits<Cost>::digits + std::numeric_limits<int>::digits)
+			assert(std::numeric_limits<Sum>::min() <= next && next <= std::numeric_limits<Sum>::max());
 		total_ = Sum(next);
 	}
 
+	int insert(int u, int v, Cost cost) {
+		int id = insertions_++;
+		if (u == v) return id;
+		Key key = pack(cost, id);
+		if (connected()) {
+			if (!refresh_) {
+				bool first = true;
+				tree_.for_each([&](Key edge) {
+					if (first || less(maximum_, edge)) maximum_ = edge;
+					first = false;
+				});
+				refresh_ = size();
+			}
+			--refresh_;
+			if (!less(key, maximum_)) return id;
+		}
+		auto removed = tree_.insert(u, v, key);
+		if (!removed) { update_total(cost); return -1; }
+		Edge old = unpack(*removed);
+		if (old.id != id) update_total(cost, old.cost);
+		return old.id;
+	}
+
   public:
-	explicit IncrementalMSF(int n = 0) : tree_(n) {}
+	explicit IncrementalMSF(int n = 0) : tree_(n, upper()) {}
 	IncrementalMSF(const IncrementalMSF&) = default;
 	IncrementalMSF& operator=(const IncrementalMSF&) = default;
 	IncrementalMSF(IncrementalMSF&& other) noexcept
@@ -192,26 +297,27 @@ template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF
 	int add_edge(int u, int v, Cost cost) {
 		vertex(u), vertex(v);
 		assert(insertions_ < std::numeric_limits<int>::max());
-		int id = insertions_++;
-		if (u == v) return id;
-		Key key = pack(cost, id);
-		if (connected()) {
-			if (!refresh_) {
-				bool first = true;
-				tree_.for_each([&](Key edge) {
-					if (first || less(maximum_, edge)) maximum_ = edge;
-					first = false;
-				});
-				refresh_ = size();
+		return insert(u, v, cost);
+	}
+	std::vector<int> add_edges(std::span<const InputEdge> edges) {
+		assert(edges.size() <= std::size_t(std::numeric_limits<int>::max() - insertions_));
+		for (const auto& e : edges) vertex(e.u), vertex(e.v);
+		std::vector<int> result(edges.size());
+		for (std::size_t i = 0; i < edges.size(); ++i) {
+			auto prefetch = [&](std::size_t offset, int depth) {
+				if (i + offset >= edges.size()) return;
+				const auto& e = edges[i + offset];
+				tree_.prefetch(e.u, depth), tree_.prefetch(e.v, depth);
+			};
+			if (size() > 4096) {
+				prefetch(32, 0);
+				prefetch(16, 1);
+				prefetch(8, 2);
 			}
-			--refresh_;
-			if (!less(key, maximum_)) return id;
+			const auto& e = edges[i];
+			result[i] = insert(e.u, e.v, e.cost);
 		}
-		auto removed = tree_.insert(u, v, key);
-		if (!removed) { update_total(cost); return -1; }
-		Edge old = unpack(*removed);
-		if (old.id != id) update_total(cost, old.cost);
-		return old.id;
+		return result;
 	}
 	std::optional<Edge> path_max(int u, int v) {
 		vertex(u), vertex(v);
@@ -227,7 +333,7 @@ template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF
 		tree_.for_each([&](Key edge) { result.push_back(unpack(edge)); });
 		return result;
 	}
-	void clear() { tree_.clear(); insertions_ = refresh_ = 0; total_ = 0; }
+	void clear() { tree_.clear(upper()); insertions_ = refresh_ = 0; total_ = 0; }
 };
 
 
@@ -271,7 +377,7 @@ template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF
 
 
 
-#include <algorithm>
+#line 5 "components/fast_io.hpp"
 #include <array>
 #line 8 "components/fast_io.hpp"
 #include <charconv>
@@ -590,8 +696,6 @@ void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
 }
 
 
-#line 8 "components/fast_io_bulk.hpp"
-#include <span>
 #line 10 "components/fast_io_bulk.hpp"
 
 #if CP_GCC_LINUX64
@@ -917,7 +1021,7 @@ void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
 }
 
 
-#line 4 "test/incremental_msf.test.cpp"
+#line 7 "test/incremental_msf.test.cpp"
 
 int main() {
 	FastInput input;
@@ -925,9 +1029,19 @@ int main() {
 	int n = 0, m = 0;
 	input.read(n), input.read(m);
 	IncrementalMSF<int, std::int64_t> graph(n);
-	read_unsigned_records<3>(input, m, [&](unsigned u, unsigned v, unsigned cost) {
-		output.write(graph.add_edge(int(u), int(v), int(cost)));
-		output.write(' ');
-	});
+	std::array<decltype(graph)::InputEdge, 4096> edges;
+	while (m) {
+		const int count = std::min(m, int(edges.size()));
+		int i = 0;
+		read_unsigned_records<3>(input, count, [&](unsigned u, unsigned v, unsigned cost) {
+			edges[i++] = {int(u), int(v), int(cost)};
+		});
+		for (int id : graph.add_edges({edges.data(), std::size_t(count)})) {
+			if (id < 0) output.write(std::string_view("-1"));
+			else output.write(unsigned(id));
+			output.write(' ');
+		}
+		m -= count;
+	}
 	output.write('\n');
 }

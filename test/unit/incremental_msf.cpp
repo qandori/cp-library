@@ -141,6 +141,8 @@ template<class Cost>
 void sequence(int n, const std::vector<InputEdge<Cost>> &input, bool brute) {
 	IncrementalMSF<Cost> graph(n);
 	std::vector<InputEdge<Cost>> edges;
+	std::vector<typename IncrementalMSF<Cost>::InputEdge> batch;
+	std::vector<int> excluded;
 	Oracle previous = rebuild(n, edges);
 	check_state(graph, edges, previous, brute);
 	for (auto e : input) {
@@ -153,6 +155,8 @@ void sequence(int n, const std::vector<InputEdge<Cost>> &input, bool brute) {
 			for (int old : previous.selected)
 				if (!std::binary_search(next.selected.begin(), next.selected.end(), old)) expected = old;
 		}
+		batch.push_back({e.from, e.to, e.cost});
+		excluded.push_back(expected);
 		assert(graph.add_edge(e.from, e.to, e.cost) == expected);
 		check_state(graph, edges, next, brute);
 		if (brute) assert(next.cost == exhaustive(n, edges, next.components));
@@ -160,6 +164,10 @@ void sequence(int n, const std::vector<InputEdge<Cost>> &input, bool brute) {
 			check_path(graph, edges, next, (id * 17 + repeat * 31) % n, (id * 43 + repeat * 13) % n);
 		previous = std::move(next);
 	}
+	graph.clear();
+	assert(graph.add_edges({}).empty());
+	assert(graph.add_edges(batch) == excluded);
+	check_state(graph, input, previous, brute);
 }
 
 template<class Cost> void random_tests() {
@@ -208,6 +216,13 @@ int main() {
 		{1, 2, std::numeric_limits<std::uint64_t>::max()},
 		{0, 1, 0}, {2, 0, 0}, {2, 2, 0}
 	}, true);
+	sequence<std::uint32_t>(4, {
+		{0, 1, UINT32_MAX}, {1, 2, UINT32_MAX}, {0, 2, UINT32_MAX},
+		{0, 2, 0}, {2, 3, UINT32_MAX}, {3, 0, 1}, {0, 0, 0}
+	}, true);
+	sequence<std::int8_t>(3, {
+		{1, 2, INT8_MAX}, {2, 0, INT8_MIN}, {0, 1, INT8_MIN}, {0, 2, INT8_MAX}
+	}, true);
 	random_tests<int>();
 	random_tests<std::int64_t>();
 	random_tests<std::uint64_t>();
@@ -236,6 +251,26 @@ int main() {
 		assert(copy.component_count() == 4 && copy.total_cost() == 0 && copy.forest_edges().empty());
 		assert(!copy.path_max(0, 1) && !copy.path_max(1, 1) && copy.same(0, 0));
 		assert(copy.add_edge(1, 0, 4) == -1 && copy.edge_count() == 1);
+	}
+	{
+		const int n = 320;
+		IncrementalMSF<int> graph(n);
+		std::vector<InputEdge<int>> edges;
+		for (int round = 0; round < 4; ++round) {
+			std::vector<IncrementalMSF<int>::InputEdge> batch;
+			for (int v = n - 1; v >= 0; --v) {
+				int u = (v + 1) % n, cost = v - round * n;
+				edges.push_back({v, u, cost});
+				batch.push_back({v, u, cost});
+			}
+			auto removed = graph.add_edges(batch);
+			for (int j = 0; j < n; ++j) {
+				int expected = round || j == n - 1 ? (round - 1) * n + j + 1 : -1;
+				assert(removed[j] == expected);
+			}
+			auto copy = graph;
+			check_state(copy, edges, rebuild(n, edges), false);
+		}
 	}
 	{
 		const int n = 20000;

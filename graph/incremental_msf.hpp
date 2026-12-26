@@ -3,6 +3,7 @@
 
 #include "../components/am_tree.hpp"
 #include <bit>
+#include <span>
 #include <type_traits>
 
 template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF {
@@ -14,6 +15,7 @@ template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF
 	using cost_type = Cost;
 	using sum_type = Sum;
 	struct Edge { Cost cost; int id; };
+	struct InputEdge { int u, v; Cost cost; };
 
   private:
 	using Unsigned = std::make_unsigned_t<Cost>;
@@ -31,6 +33,7 @@ template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF
 		if constexpr (sizeof(Cost) <= 4) return a < b;
 		else return a.cost < b.cost || (a.cost == b.cost && a.id < b.id);
 	}
+	static Key upper() { return pack(std::numeric_limits<Cost>::max(), std::numeric_limits<int>::max()); }
 	am_tree_detail::Tree<Key, less> tree_;
 	int insertions_ = 0, refresh_ = 0;
 	Sum total_ = 0;
@@ -38,12 +41,36 @@ template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF
 	void vertex([[maybe_unused]] int v) const { assert(0 <= v && v < size()); }
 	void update_total(Cost added, Cost removed = 0) {
 		__int128_t next = __int128_t(total_) + __int128_t(added) - __int128_t(removed);
-		assert(std::numeric_limits<Sum>::min() <= next && next <= std::numeric_limits<Sum>::max());
+		if constexpr (std::numeric_limits<Sum>::digits < std::numeric_limits<Cost>::digits + std::numeric_limits<int>::digits)
+			assert(std::numeric_limits<Sum>::min() <= next && next <= std::numeric_limits<Sum>::max());
 		total_ = Sum(next);
 	}
 
+	int insert(int u, int v, Cost cost) {
+		int id = insertions_++;
+		if (u == v) return id;
+		Key key = pack(cost, id);
+		if (connected()) {
+			if (!refresh_) {
+				bool first = true;
+				tree_.for_each([&](Key edge) {
+					if (first || less(maximum_, edge)) maximum_ = edge;
+					first = false;
+				});
+				refresh_ = size();
+			}
+			--refresh_;
+			if (!less(key, maximum_)) return id;
+		}
+		auto removed = tree_.insert(u, v, key);
+		if (!removed) { update_total(cost); return -1; }
+		Edge old = unpack(*removed);
+		if (old.id != id) update_total(cost, old.cost);
+		return old.id;
+	}
+
   public:
-	explicit IncrementalMSF(int n = 0) : tree_(n) {}
+	explicit IncrementalMSF(int n = 0) : tree_(n, upper()) {}
 	IncrementalMSF(const IncrementalMSF&) = default;
 	IncrementalMSF& operator=(const IncrementalMSF&) = default;
 	IncrementalMSF(IncrementalMSF&& other) noexcept
@@ -68,26 +95,27 @@ template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF
 	int add_edge(int u, int v, Cost cost) {
 		vertex(u), vertex(v);
 		assert(insertions_ < std::numeric_limits<int>::max());
-		int id = insertions_++;
-		if (u == v) return id;
-		Key key = pack(cost, id);
-		if (connected()) {
-			if (!refresh_) {
-				bool first = true;
-				tree_.for_each([&](Key edge) {
-					if (first || less(maximum_, edge)) maximum_ = edge;
-					first = false;
-				});
-				refresh_ = size();
+		return insert(u, v, cost);
+	}
+	std::vector<int> add_edges(std::span<const InputEdge> edges) {
+		assert(edges.size() <= std::size_t(std::numeric_limits<int>::max() - insertions_));
+		for (const auto& e : edges) vertex(e.u), vertex(e.v);
+		std::vector<int> result(edges.size());
+		for (std::size_t i = 0; i < edges.size(); ++i) {
+			auto prefetch = [&](std::size_t offset, int depth) {
+				if (i + offset >= edges.size()) return;
+				const auto& e = edges[i + offset];
+				tree_.prefetch(e.u, depth), tree_.prefetch(e.v, depth);
+			};
+			if (size() > 4096) {
+				prefetch(32, 0);
+				prefetch(16, 1);
+				prefetch(8, 2);
 			}
-			--refresh_;
-			if (!less(key, maximum_)) return id;
+			const auto& e = edges[i];
+			result[i] = insert(e.u, e.v, e.cost);
 		}
-		auto removed = tree_.insert(u, v, key);
-		if (!removed) { update_total(cost); return -1; }
-		Edge old = unpack(*removed);
-		if (old.id != id) update_total(cost, old.cost);
-		return old.id;
+		return result;
 	}
 	std::optional<Edge> path_max(int u, int v) {
 		vertex(u), vertex(v);
@@ -103,7 +131,7 @@ template<class Cost = std::int64_t, class Sum = __int128_t> class IncrementalMSF
 		tree_.for_each([&](Key edge) { result.push_back(unpack(edge)); });
 		return result;
 	}
-	void clear() { tree_.clear(); insertions_ = refresh_ = 0; total_ = 0; }
+	void clear() { tree_.clear(upper()); insertions_ = refresh_ = 0; total_ = 0; }
 };
 
 #endif

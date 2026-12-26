@@ -29,48 +29,87 @@
 #include <bit>
 #include <limits>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
 namespace weighted_heavy_paths_detail {
-struct Layout {
-	struct Vertex { int parent = 0, edge = 0, degree = 0, size = 1, heavy = -1; };
+template<bool ordered> struct HeavyPaths {
+	struct Links { int parent = 0, edge = 0, degree = 0, size = 1; };
+	struct Indexed : Links { int heavy = -1; };
+	struct Ordered { int parent = 0, edge = 0, size = 1, heavy = -1; };
+	using Vertex = std::conditional_t<ordered, Ordered, Indexed>;
 	std::vector<Vertex> vertices;
 	std::vector<int> order;
 	int clusters;
 
 	template<class Edge>
-	Layout(int n, std::span<const Edge> edges) : clusters(n) {
+	HeavyPaths(int n, std::span<const Edge> edges) : clusters(n) {
 		assert(0 <= n && n <= std::numeric_limits<int>::max() / 2);
 		assert(int(edges.size()) == std::max(0, n - 1));
 		if (!n) return;
 		vertices.resize(n), order.resize(n);
+		std::vector<Links> temp(ordered ? n : 0);
+		auto& work = [&]() -> auto& {
+			if constexpr (ordered) return temp;
+			else return vertices;
+		}();
 		for (int i = 0; i < n - 1; ++i) {
+#if defined(__GNUC__) || defined(__clang__)
+			if (ordered && i + 10 < n - 1) {
+				__builtin_prefetch(&work[edges[i + 10].u], 1);
+				__builtin_prefetch(&work[edges[i + 10].v], 1);
+			}
+#endif
 			int u = edges[i].u, v = edges[i].v;
 			assert(0 <= u && u < n && 0 <= v && v < n && u != v);
-			auto& x = vertices[u];
-			auto& y = vertices[v];
+			auto& x = work[u];
+			auto& y = work[v];
 			x.parent ^= v, y.parent ^= u;
 			x.edge ^= i, y.edge ^= i;
 			++x.degree, ++y.degree;
 		}
 		int end = 0;
-		for (int v = 1; v < n; ++v) if (vertices[v].degree == 1) order[end++] = v;
+		for (int v = 1; v < n; ++v) if (work[v].degree == 1) order[end++] = v;
 		for (int i = 0; i < n - 1; ++i) {
 			assert(i < end);
+#if defined(__GNUC__) || defined(__clang__)
+			if (ordered && i + 8 < end) __builtin_prefetch(&work[order[i + 8]], 1);
+#endif
 			int v = order[i];
-			const auto& x = vertices[v];
-			auto& p = vertices[x.parent];
+			auto& x = work[v];
+			auto& p = work[x.parent];
 			p.parent ^= v, p.edge ^= x.edge;
 			p.size += x.size;
-			if (p.heavy == -1 || vertices[p.heavy].size < x.size) p.heavy = v;
-			if (--p.degree == 1 && x.parent != 0) order[end++] = x.parent;
+			if constexpr (ordered) {
+				order[end] = x.parent;
+				end += (--p.degree == 1) & (x.parent != 0);
+				vertices[i] = {x.parent, x.edge, x.size, -1};
+				x.degree = i;
+			} else {
+				if (p.heavy == -1 || vertices[p.heavy].size < x.size) p.heavy = v;
+				if (--p.degree == 1 && x.parent != 0) order[end++] = x.parent;
+			}
 		}
 		order[end] = 0;
-		vertices[0].parent = vertices[0].edge = -1;
-		for (auto& x : vertices) {
-			if (x.heavy != -1 && vertices[x.heavy].size * 2 <= x.size) x.heavy = -1;
-			clusters += x.heavy != -1;
+		if constexpr (ordered) {
+			work[0].degree = n - 1;
+			vertices[n - 1] = {-1, -1, n, -1};
+			for (int i = 0; i < n - 1; ++i) {
+				auto& x = vertices[i];
+				x.parent = work[x.parent].degree;
+				auto& p = vertices[x.parent];
+				if (x.size * 2 > p.size) {
+					p.heavy = i;
+					++clusters;
+				}
+			}
+		} else {
+			vertices[0].parent = vertices[0].edge = -1;
+			for (auto& x : vertices) {
+				if (x.heavy != -1 && vertices[x.heavy].size * 2 <= x.size) x.heavy = -1;
+				clusters += x.heavy != -1;
+			}
 		}
 	}
 	bool is_head(int v) const {
@@ -104,6 +143,8 @@ struct Layout {
 		return stack[0].value;
 	}
 };
+using Layout = HeavyPaths<false>;
+using OrderedLayout = HeavyPaths<true>;
 }
 
 
@@ -132,7 +173,7 @@ template<class T, std::size_t Alignment = 64> struct AlignedAllocator {
 
 #line 11 "tree/tree_path_affine_sum.hpp"
 
-template<class T> class TreePathAffineSum {
+template<class T, bool fixed_root = false> class TreePathAffineSum {
   public:
 	struct Edge { int u, v; T a, b; };
 
@@ -304,6 +345,170 @@ template<class T> class TreePathAffineSum {
 	}
 };
 
+template<class T> class TreePathAffineSum<T, true> {
+  public:
+	using Edge = typename TreePathAffineSum<T>::Edge;
+
+  private:
+	struct Node { T a, sum, right; int next; };
+	struct EdgeInfo { int leaf; T size, b; };
+	std::vector<Node, AlignedAllocator<Node, std::max<std::size_t>(64, alignof(Node))>> nodes_;
+	std::vector<int> parent_, index_;
+	std::vector<EdgeInfo> edges_;
+	T total_ = T(0);
+	int n_ = 0;
+
+	void build(std::span<const T> values, std::span<const Edge> edges) {
+		assert(values.size() <= std::size_t(std::numeric_limits<int>::max() / 2));
+		n_ = int(values.size());
+		weighted_heavy_paths_detail::OrderedLayout tree(n_, edges);
+		nodes_.resize(tree.clusters);
+		edges_.resize(edges.size());
+		parent_.resize(tree.clusters);
+		index_.resize(n_);
+		for (int i = 0; i < n_; ++i) {
+			int v = tree.order[i];
+			auto& x = nodes_[i];
+			index_[v] = i;
+			x.sum = T(0);
+#if defined(__GNUC__) || defined(__clang__)
+			if (i + 12 < n_ - 1) {
+				int e = tree.vertices[i + 12].edge;
+				__builtin_prefetch(&edges[e]);
+				__builtin_prefetch(&edges_[e], 1);
+			}
+#endif
+			if (i + 1 == n_) {
+				x.a = T(1);
+				x.right = T(0);
+				break;
+			}
+			const auto& info = tree.vertices[i];
+			const auto& e = edges[info.edge];
+			T size(info.size);
+			x.a = e.a;
+			x.right = size * e.b;
+			edges_[info.edge] = {i, size, e.b};
+		}
+		struct Fragment { int id; T a, sum; };
+		auto leaf = [&](int i) {
+			auto& x = nodes_[i];
+			T offset = x.right;
+			x.right = values[tree.order[i]];
+			x.sum += x.right;
+			return Fragment{i, x.a, x.a * x.sum + offset};
+		};
+		int pos = n_;
+		auto merge = [&](const Fragment& p, const Fragment& q) {
+			int i = pos++;
+			auto& x = nodes_[i];
+			x.a = p.a;
+			x.sum = q.sum;
+			x.right = q.a;
+			parent_[p.id] = i;
+			parent_[q.id] = i | std::numeric_limits<int>::min();
+			nodes_[p.id].next = ~i;
+			nodes_[q.id].next = i;
+			return Fragment{i, p.a * q.a, p.sum + p.a * q.sum};
+		};
+		for (int i = 0; i < n_; ++i) if (tree.is_head(i)) {
+			auto top = tree.vertices[i].heavy == -1 ? leaf(i) : tree.fold(i, leaf, merge);
+			int p = tree.vertices[i].parent;
+			parent_[top.id] = -1;
+			nodes_[top.id].next = p;
+			if (p == -1) total_ = top.sum;
+			else nodes_[p].sum += top.sum;
+		}
+		assert(pos == tree.clusters);
+		while (pos) {
+			auto& x = nodes_[--pos];
+			if (x.next < -1) x.next = nodes_[~x.next].next;
+		}
+	}
+	void add(int i, T diff) {
+		while (i >= 0) {
+			auto& x = nodes_[i];
+			x.sum += diff;
+			diff = x.a * diff;
+			i = x.next;
+		}
+		total_ += diff;
+	}
+
+  public:
+	TreePathAffineSum() = default;
+	TreePathAffineSum(std::span<const T> values, std::span<const Edge> edges) { build(values, edges); }
+	int size() const { return n_; }
+	bool empty() const { return !n_; }
+	void set_vertex(int v, T value) {
+		assert(0 <= v && v < size());
+		int i = index_[v];
+		add(i, value - std::exchange(nodes_[i].right, value));
+	}
+	void set_edge(int e, T a, T b) {
+		assert(0 <= e && e < int(edges_.size()));
+		auto& edge = edges_[e];
+		int i = edge.leaf;
+		auto& x = nodes_[i];
+		T diff = (a - x.a) * x.sum + (b - edge.b) * edge.size;
+		x.a = a;
+		edge.b = b;
+		for (;;) {
+			int p = parent_[i];
+			if (p == -1) break;
+			bool right = p < 0;
+			i = p & std::numeric_limits<int>::max();
+			auto& y = nodes_[i];
+			T other = right ? y.a : y.right;
+			T change = right ? diff : a - y.a;
+			T scale = right ? other : y.sum;
+			T rest = right ? T(0) : diff;
+			y.sum += right ? diff : T(0);
+			y.right = right ? a : y.right;
+			y.a = right ? y.a : a;
+			diff = change * scale + rest;
+			a *= other;
+		}
+		add(nodes_[i].next, diff);
+	}
+	T all_prod() const { return total_; }
+	void prefetch_vertex(int v, int levels = 1) const {
+		assert(0 <= v && v < size() && levels >= 0);
+#if defined(__GNUC__) || defined(__clang__)
+		if (!levels) {
+			__builtin_prefetch(&index_[v]);
+			return;
+		}
+		v = index_[v];
+		for (int i = 0; v >= 0 && i < levels; ++i) {
+			__builtin_prefetch(&nodes_[v]);
+			if (i + 1 < levels) v = nodes_[v].next;
+		}
+#else
+		(void)v, (void)levels;
+#endif
+	}
+	void prefetch_edge(int e, int levels = 1) const {
+		assert(0 <= e && e < int(edges_.size()) && levels >= 0);
+#if defined(__GNUC__) || defined(__clang__)
+		if (!levels) {
+			__builtin_prefetch(&edges_[e]);
+			return;
+		}
+		int v = edges_[e].leaf;
+		for (int i = 0; i < levels && v >= 0; ++i) {
+			__builtin_prefetch(&nodes_[v]);
+			__builtin_prefetch(&parent_[v]);
+			if (i + 1 == levels) break;
+			int p = parent_[v];
+			v = p == -1 ? nodes_[v].next : (p & std::numeric_limits<int>::max());
+		}
+#else
+		(void)e, (void)levels;
+#endif
+	}
+};
+
 
 #line 1 "math/mint.hpp"
 
@@ -337,7 +542,7 @@ template<class T> class TreePathAffineSum {
 #line 5 "math/mint.hpp"
 #include <istream>
 #include <ostream>
-#include <type_traits>
+#line 8 "math/mint.hpp"
 
 namespace mint_detail {
 template <class I>
@@ -1583,9 +1788,9 @@ int verify_tree_path_affine_sum() {
 	FastOutput output;
 	int n = 0, q = 0;
 	input.read(n), input.read(q);
-	using Tree = TreePathAffineSum<mint>;
+	using Tree = TreePathAffineSum<mint, fixed_root>;
 	std::vector<mint> values;
-	std::vector<Tree::Edge> edges;
+	std::vector<typename Tree::Edge> edges;
 	values.reserve(n), edges.reserve(n - 1);
 	read_unsigned_records<1>(input, n, [&](unsigned x) { values.push_back(mint::raw(x)); });
 	read_unsigned_records<4>(input, n - 1, [&](unsigned u, unsigned v, unsigned a, unsigned b) {

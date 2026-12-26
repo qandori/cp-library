@@ -14,9 +14,9 @@ int verify_tree_path_affine_sum() {
 	FastOutput output;
 	int n = 0, q = 0;
 	input.read(n), input.read(q);
-	using Tree = TreePathAffineSum<mint>;
+	using Tree = TreePathAffineSum<mint, fixed_root>;
 	std::vector<mint> values;
-	std::vector<Tree::Edge> edges;
+	std::vector<typename Tree::Edge> edges;
 	values.reserve(n), edges.reserve(n - 1);
 	read_unsigned_records<1>(input, n, [&](unsigned x) { values.push_back(mint::raw(x)); });
 	read_unsigned_records<4>(input, n - 1, [&](unsigned u, unsigned v, unsigned a, unsigned b) {

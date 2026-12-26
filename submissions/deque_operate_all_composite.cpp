@@ -1,0 +1,2214 @@
+#line 1 "test/lazy_reversible_treap_deque_composite.test.cpp"
+#define PROBLEM "https://judge.yosupo.jp/problem/deque_operate_all_composite"
+#line 1 "data_structure/lazy_reversible_treap.hpp"
+
+
+
+#line 1 "components/block_treap.hpp"
+
+
+
+#line 1 "components/assert.hpp"
+
+
+
+#include <cassert>
+#ifndef assert
+// oj-bundle may omit a repeated <cassert>.
+#include <assert.h>
+#endif
+
+
+#line 1 "components/splitmix64.hpp"
+
+
+
+#include <cstdint>
+
+inline std::uint64_t splitmix64(std::uint64_t x) {
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9ULL;
+	x = (x ^ (x >> 27)) * 0x94d049bb133111ebULL;
+	return x ^ (x >> 31);
+}
+class SplitMix64 {
+	std::uint64_t state;
+
+  public:
+	explicit SplitMix64(std::uint64_t seed = 0) : state(seed) {}
+	std::uint64_t operator()() { return splitmix64(state += 0x9e3779b97f4a7c15ULL); }
+};
+
+
+#line 6 "components/block_treap.hpp"
+#include <algorithm>
+#include <array>
+#include <bit>
+#include <cstddef>
+#line 11 "components/block_treap.hpp"
+#include <type_traits>
+#include <utility>
+#include <vector>
+
+#if defined(__GNUC__) && !defined(__clang__) && (defined(__x86_64__) || defined(__i386__))
+#pragma GCC push_options
+#pragma GCC optimize("O3")
+#endif
+
+namespace reversible_treap_detail {
+
+struct EmptyPool {
+	void reserve(std::size_t) {}
+	void clear() {}
+	std::size_t bytes() const { return 0; }
+};
+
+template<class S, auto op, auto e, class F, auto mapping, bool ordered = false>
+struct Block {
+	using Pool = EmptyPool;
+	static constexpr int capacity = ordered ? 256 : 96;
+	std::array<S, capacity + capacity / 4> values{};
+	int n = 0;
+	S sum = e();
+	std::size_t bytes() const { return 0; }
+	int size() const { return n; }
+	S all_prod() const { return sum; }
+	S prod(Pool &, int l, int r) const {
+		S result = e();
+		for (int i = l; i < r; ++i) result = op(result, values[i]);
+		return result;
+	}
+	void build(Pool &pool, const S *p, int count) {
+		n = count;
+		std::copy_n(p, n, values.begin());
+		sum = prod(pool, 0, n);
+	}
+	void split(Pool &pool, int p, Block &other) {
+		other.build(pool, values.data() + p, n - p);
+		n = p;
+		sum = prod(pool, 0, n);
+	}
+	void append(Pool &, Block &other) {
+		std::copy_n(other.values.begin(), other.n, values.begin() + n);
+		n += other.n;
+		sum = op(sum, other.sum);
+	}
+	void insert(Pool &pool, int p, S x) {
+		std::move_backward(values.begin() + p, values.begin() + n, values.begin() + n + 1);
+		values[p] = x;
+		++n;
+		if constexpr (ordered) sum = prod(pool, 0, n);
+		else sum = op(sum, x);
+	}
+	S erase(Pool &pool, int p) {
+		S x = values[p];
+		std::move(values.begin() + p + 1, values.begin() + n, values.begin() + p);
+		--n;
+		sum = prod(pool, 0, n);
+		return x;
+	}
+	void set(Pool &pool, int p, S x) {
+		values[p] = x;
+		sum = prod(pool, 0, n);
+	}
+	void apply(Pool &, int l, int r, const F &f) {
+		S result = e();
+		for (int i = 0; i < l; ++i) result = op(result, values[i]);
+		for (int i = l; i < r; ++i) {
+			values[i] = mapping(f, values[i], 1);
+			result = op(result, values[i]);
+		}
+		for (int i = r; i < n; ++i) result = op(result, values[i]);
+		sum = result;
+	}
+	void reverse(Pool &pool, int l, int r) {
+		std::reverse(values.begin() + l, values.begin() + r);
+		if constexpr (ordered) sum = prod(pool, 0, n);
+	}
+	S backward() const {
+		S a = e(), b = e(), c = e(), d = e();
+		int h = n / 4;
+		for (int i = h - 1; i >= 0; --i) {
+			a = op(a, values[3 * h + i]);
+			b = op(b, values[2 * h + i]);
+			c = op(c, values[h + i]);
+			d = op(d, values[i]);
+		}
+		S x = e();
+		for (int i = n - 1; i >= 4 * h; --i) x = op(x, values[i]);
+		return op(x, op(op(a, b), op(c, d)));
+	}
+	void collect(Pool &, std::vector<S> &out) const { out.insert(out.end(), values.begin(), values.begin() + n); }
+};
+
+template<class S, auto op, auto e, class F, auto mapping, auto composition, auto id, class Leaf, bool ordered = false>
+class BlockTreap {
+	static constexpr int capacity = Leaf::capacity;
+	static constexpr int minimum = capacity / 4;
+	struct Empty {};
+	struct Item { S value, product; };
+	struct Side {
+		std::array<Item, capacity + 1> data{};
+		int n = 0;
+		Side() { data[0].product = e(); }
+		bool empty() const { return !n; }
+		int size() const { return n; }
+		void clear() { n = 0; }
+		Item &operator[](int i) { return data[i + 1]; }
+		Item &back() { return data[n]; }
+		const Item &back() const { return data[n]; }
+		void push_back(Item item) { data[++n] = item; }
+		void pop_back() { --n; }
+		void resize(int size) { n = size; }
+	};
+	using Buffers = std::array<Side, 2>;
+	[[no_unique_address]] std::conditional_t<ordered, Buffers, Empty> sides;
+	bool buffered = ordered;
+	struct Node {
+		int left = 0, right = 0;
+		std::uint32_t count : 31 = 0;
+		std::uint32_t pending : 1 = 0;
+		std::uint32_t priority = 0;
+		S sum = e();
+		[[no_unique_address]] std::conditional_t<ordered, S, Empty> back{};
+		F lazy = id();
+	};
+	std::vector<Node> nodes{Node{}};
+	std::vector<Leaf> leaves;
+	[[no_unique_address]] typename Leaf::Pool pool;
+	SplitMix64 rng;
+	int root = 0, free_branch = 0, free_leaf = 0;
+	std::size_t extra = 0;
+	static int index(int x) { return x < 0 ? -x : x; }
+	int count(int x) const { return nodes[index(x)].count; }
+	S sum(int x) const {
+		if constexpr (ordered) if (x < 0) return nodes[-x].back;
+		return nodes[index(x)].sum;
+	}
+	Leaf &leaf(int i) { return leaves[nodes[i].right]; }
+	int branch() {
+		int i = free_branch;
+		if (i) free_branch = nodes[i].left;
+		else { i = int(nodes.size()); nodes.emplace_back(); }
+		nodes[i].priority = std::uint32_t(rng()) | 1;
+		return i;
+	}
+	int make() {
+		int i = free_leaf;
+		if (i) {
+			free_leaf = nodes[i].left;
+			nodes[i].left = 0;
+		} else {
+			i = int(nodes.size());
+			nodes.emplace_back();
+			nodes[i].right = int(leaves.size());
+			leaves.emplace_back();
+		}
+		return i;
+	}
+	void release(int i) {
+		nodes[i].left = free_leaf;
+		free_leaf = i;
+	}
+	void refresh(int i) {
+		auto &v = nodes[i];
+		v.count = leaf(i).size();
+		v.sum = leaf(i).all_prod();
+		if constexpr (ordered) v.back = leaf(i).backward();
+		v.pending = 0;
+	}
+	void pull(int i, int a, int b) {
+		auto &v = nodes[i];
+		v.left = a;
+		v.right = b;
+		v.count = count(a) + count(b);
+		v.sum = op(sum(a), sum(b));
+		if constexpr (ordered) v.back = op(sum(-b), sum(-a));
+		v.pending = 0;
+	}
+	void act(int x, const F &f) {
+		auto &v = nodes[index(x)];
+		v.sum = mapping(f, v.sum, v.count);
+		if constexpr (ordered) v.back = mapping(f, v.back, v.count);
+		v.lazy = v.pending ? composition(f, v.lazy) : f;
+		v.pending = 1;
+	}
+	std::pair<int, int> children(int x) {
+		auto &v = nodes[index(x)];
+		int a = v.left, b = v.right;
+		if (v.pending) {
+			act(a, v.lazy);
+			act(b, v.lazy);
+			v.pending = 0;
+		}
+		return x < 0 ? std::pair{-b, -a} : std::pair{a, b};
+	}
+	void push(int i) {
+		auto &v = nodes[i];
+		if (v.pending) {
+			extra -= leaf(i).bytes();
+			leaf(i).apply(pool, 0, v.count, v.lazy);
+			extra += leaf(i).bytes();
+			v.pending = 0;
+		}
+	}
+	void reverse_leaf(int i, int l, int r) {
+		extra -= leaf(i).bytes();
+		leaf(i).reverse(pool, l, r);
+		if constexpr (ordered) refresh(i);
+		extra += leaf(i).bytes();
+	}
+	int expose(int x) {
+		int i = index(x);
+		push(i);
+		if (x < 0) reverse_leaf(i, 0, count(i));
+		return i;
+	}
+	int merge(int a, int b, int i) {
+		auto p = nodes[i].priority, pa = nodes[index(a)].priority, pb = nodes[index(b)].priority;
+		if (p >= pa && p >= pb) {
+			pull(i, a, b);
+			return i;
+		}
+		if (pa > pb) {
+			auto [l, r] = children(a);
+			pull(index(a), l, merge(r, b, i));
+			return index(a);
+		}
+		auto [l, r] = children(b);
+		pull(index(b), merge(a, l, i), r);
+		return index(b);
+	}
+	int join(int a, int b) {
+		if (!a || !b) return a ? a : b;
+		return merge(a, b, branch());
+	}
+	struct Cut { int left, middle, right, offset; };
+	Cut cut(int x, int p) {
+		int i = index(x);
+		if (!nodes[i].left) return {0, expose(x), 0, p};
+		auto [a, b] = children(x);
+		int n = count(a);
+		if (p < n) {
+			auto c = cut(a, p);
+			if (c.right) {
+				pull(i, c.right, b);
+				c.right = i;
+			} else {
+				nodes[i].left = free_branch;
+				free_branch = i;
+				c.right = b;
+			}
+			return c;
+		}
+		auto c = cut(b, p - n);
+		if (c.left) {
+			pull(i, a, c.left);
+			c.left = i;
+		} else {
+			nodes[i].left = free_branch;
+			free_branch = i;
+			c.left = a;
+		}
+		return c;
+	}
+	void divide(int i, int p, int j) {
+		extra -= leaf(i).bytes() + leaf(j).bytes();
+		leaf(i).split(pool, p, leaf(j));
+		extra += leaf(i).bytes() + leaf(j).bytes();
+		refresh(i);
+		refresh(j);
+	}
+	int combine(int a, int b) {
+		if (!a || !b || (count(a) >= minimum && count(b) >= minimum)) return join(a, b);
+		auto x = cut(a, count(a) - 1), y = cut(b, 0);
+		int l = x.middle, r = y.middle;
+		extra -= leaf(l).bytes() + leaf(r).bytes();
+		leaf(l).append(pool, leaf(r));
+		extra += leaf(l).bytes() + leaf(r).bytes();
+		int n = leaf(l).size();
+		if (n > capacity) {
+			divide(l, n / 2, r);
+			return join(join(x.left, l), join(r, y.right));
+		}
+		refresh(l);
+		release(r);
+		return join(join(x.left, l), y.right);
+	}
+	std::pair<int, int> split(int x, int p) {
+		if (!p) return {0, x};
+		if (p == count(x)) return {x, 0};
+		auto [a, i, b, k] = cut(x, p);
+		if (!k) return {a, join(i, b)};
+		int j = make();
+		divide(i, k, j);
+		return {combine(a, i), combine(j, b)};
+	}
+	template<bool insert>
+	int edit(int x, int p, S &value) {
+		int i = index(x);
+		if (!nodes[i].left) {
+			expose(x);
+			extra -= leaf(i).bytes();
+			if constexpr (insert) leaf(i).insert(pool, p, value);
+			else value = leaf(i).erase(pool, p);
+			extra += leaf(i).bytes();
+			refresh(i);
+			int n = count(i);
+			if (!n) { release(i); return 0; }
+			if (n <= capacity) return i;
+			int j = make();
+			divide(i, n / 2, j);
+			return join(i, j);
+		}
+		auto [a, b] = children(x);
+		int n = count(a);
+		if (p < n) a = edit<insert>(a, p, value);
+		else b = edit<insert>(b, p - n, value);
+		if constexpr (!insert) {
+			if (count(a) < minimum || count(b) < minimum) {
+				nodes[i].left = free_branch;
+				free_branch = i;
+				return combine(a, b);
+			}
+		}
+		return merge(a, b, i);
+	}
+	S fold(int x, int l, int r) {
+		for (;;) {
+			int i = index(x), n = count(i);
+			if (!l && r == n) return sum(x);
+			if (!nodes[i].left) {
+				push(i);
+				if (x > 0) return leaf(i).prod(pool, l, r);
+				if constexpr (ordered) {
+					S result = e();
+					for (int k = n - l; k > n - r; --k) result = op(result, leaf(i).values[k - 1]);
+					return result;
+				} else return leaf(i).prod(pool, n - r, n - l);
+			}
+			auto [a, b] = children(x);
+			int m = count(a);
+			if (r <= m) { x = a; continue; }
+			if (m <= l) { x = b; l -= m; r -= m; continue; }
+			return op(fold(a, l, m), fold(b, 0, r - m));
+		}
+	}
+	template<bool assign, class T>
+	void update(int x, int l, int r, const T &f) {
+		int i = index(x), n = count(i);
+		if constexpr (!assign) {
+			if (!l && r == n) { act(x, f); return; }
+		}
+		if (!nodes[i].left) {
+			push(i);
+			if (x < 0) { std::swap(l, r); l = n - l; r = n - r; }
+			extra -= leaf(i).bytes();
+			if constexpr (assign) leaf(i).set(pool, l, f);
+			else leaf(i).apply(pool, l, r, f);
+			extra += leaf(i).bytes();
+			refresh(i);
+			return;
+		}
+		auto [a, b] = children(x);
+		int m = count(a);
+		if (l < m) update<assign>(a, l, std::min(m, r), f);
+		if (m < r) update<assign>(b, std::max(0, l - m), r - m, f);
+		if constexpr (ordered) {
+			if (x < 0) { std::swap(a, b); a = -a; b = -b; }
+			nodes[i].back = op(sum(-b), sum(-a));
+		}
+		nodes[i].sum = op(sum(a), sum(b));
+	}
+	int flip(int x, int l, int r) {
+		int i = index(x), n = count(i);
+		if (!l && r == n) return -x;
+		if (!nodes[i].left) {
+			if (x < 0) { std::swap(l, r); l = n - l; r = n - r; }
+			if constexpr (ordered) push(i);
+			reverse_leaf(i, l, r);
+			return x;
+		}
+		auto [a, b] = split(x, l);
+		auto [c, d] = split(b, r - l);
+		return combine(combine(a, -c), d);
+	}
+	void collect(int x, std::vector<S> &out) {
+		if (!nodes[index(x)].left) {
+			int i = expose(x);
+			extra -= leaf(i).bytes();
+			leaf(i).collect(pool, out);
+			extra += leaf(i).bytes();
+			if (x < 0) reverse_leaf(i, 0, count(i));
+			return;
+		}
+		auto [a, b] = children(x);
+		collect(a, out);
+		collect(b, out);
+	}
+	static Item make_item(bool right, S value, S product) {
+		if constexpr (std::has_unique_object_representations_v<S> && sizeof(S) == sizeof(std::uint64_t)) {
+			auto x = std::bit_cast<std::uint64_t>(value);
+			auto y = std::bit_cast<std::uint64_t>(product);
+			return {value, op(std::bit_cast<S>(right ? y : x), std::bit_cast<S>(right ? x : y))};
+		}
+		return {value, op(right ? product : value, right ? value : product)};
+	}
+	[[gnu::always_inline]] void buffer_push(bool right, S value) {
+		auto &v = sides[right];
+		v.push_back(make_item(right, value, v.back().product));
+	}
+	[[gnu::noinline]] void drain(bool right) {
+		auto &v = sides[right];
+		if (v.empty()) return;
+		int x = make();
+		auto &b = leaf(x);
+		b.n = int(v.size());
+		b.sum = v.back().product;
+		for (int j = 0; j < b.n; ++j) b.values[right ? j : b.n - 1 - j] = v[j].value;
+		v.clear();
+		refresh(x);
+		root = right ? combine(root, x) : combine(x, root);
+	}
+	[[gnu::noinline]] void refill(bool right) {
+		if (root) {
+			auto [a, x, b, p] = cut(root, right ? count(root) - 1 : 0);
+			root = right ? a : b;
+			auto &v = leaf(x);
+			for (int j = 0; j < v.n; ++j) buffer_push(right, v.values[right ? j : v.n - 1 - j]);
+			release(x);
+		} else {
+			auto &src = sides[!right];
+			int n = int(src.size()), h = (n + 1) / 2;
+			for (int j = h - 1; j >= 0; --j) buffer_push(right, src[j].value);
+			for (int j = h; j < n; ++j)
+				src[j - h] = make_item(!right, src[j].value, j == h ? e() : src[j - h - 1].product);
+			src.resize(n - h);
+		}
+	}
+	void materialize() {
+		if constexpr (ordered) if (buffered) {
+			drain(false);
+			drain(true);
+			buffered = false;
+		}
+	}
+	void insert_inner(int p, S value) {
+		if (!root) root = make();
+		root = edit<true>(root, p, value);
+	}
+	S erase_inner(int p) {
+		S value = e();
+		root = edit<false>(root, p, value);
+		return value;
+	}
+	void bounds(int l, int r) const { assert(0 <= l && l <= r && r <= size()); (void)l; (void)r; }
+
+public:
+	enum class End { front, back };
+	[[gnu::always_inline]] void push(End where, S value) {
+		assert(size() < (1 << 30) - 1);
+		bool right = where == End::back;
+		if constexpr (!ordered) return insert_inner(right ? size() : 0, value);
+		else {
+			if (!buffered) [[unlikely]] return insert_inner(right ? size() : 0, value);
+			if (sides[right].size() == capacity) [[unlikely]] drain(right);
+			buffer_push(right, value);
+		}
+	}
+	[[gnu::always_inline]] S pop(End where) {
+		assert(!empty());
+		bool right = where == End::back;
+		if constexpr (ordered) if (buffered) {
+			auto &v = sides[right];
+			if (v.empty()) [[unlikely]] refill(right);
+			S value = v.back().value;
+			v.pop_back();
+			return value;
+		}
+		return erase_inner(right ? size() - 1 : 0);
+	}
+	using value_type = S;
+	using action_type = F;
+	explicit BlockTreap(std::uint64_t seed = 0) : rng(seed) {}
+	explicit BlockTreap(const std::vector<S> &values, std::uint64_t seed = 0) : BlockTreap(seed) { assign(values); }
+	BlockTreap(const BlockTreap &other) : sides(other.sides), buffered(other.buffered), nodes(other.nodes), leaves(other.leaves), pool(other.pool),
+		rng(other.rng), root(other.root), free_branch(other.free_branch), free_leaf(other.free_leaf) {
+		for (const auto &v : leaves) extra += v.bytes();
+	}
+	BlockTreap &operator=(const BlockTreap &other) {
+		if (this != &other) { BlockTreap copy(other); swap(copy); }
+		return *this;
+	}
+	BlockTreap(BlockTreap &&other) : BlockTreap() { swap(other); }
+	BlockTreap &operator=(BlockTreap &&other) {
+		if (this != &other) { BlockTreap moved(std::move(other)); swap(moved); }
+		return *this;
+	}
+	void swap(BlockTreap &other) noexcept {
+		if constexpr (ordered) sides.swap(other.sides);
+		std::swap(buffered, other.buffered);
+		nodes.swap(other.nodes);
+		leaves.swap(other.leaves);
+		std::swap(pool, other.pool);
+		std::swap(rng, other.rng);
+		std::swap(root, other.root);
+		std::swap(free_branch, other.free_branch);
+		std::swap(free_leaf, other.free_leaf);
+		std::swap(extra, other.extra);
+	}
+	int size() const {
+		if constexpr (ordered) return int(sides[0].size() + sides[1].size()) + count(root);
+		else return count(root);
+	}
+	bool empty() const { return !size(); }
+	void reserve(std::size_t n) {
+		assert(n < (std::size_t(1) << 30));
+		std::size_t blocks = n / minimum + 2;
+		nodes.reserve(2 * blocks + 1);
+		leaves.reserve(blocks);
+		pool.reserve(n);
+	}
+	std::size_t memory_usage() const {
+		return nodes.capacity() * sizeof(Node) + leaves.capacity() * sizeof(Leaf) + pool.bytes() + extra;
+	}
+	void clear() {
+		if constexpr (ordered) { sides[0].clear(); sides[1].clear(); buffered = true; }
+		nodes.erase(nodes.begin() + 1, nodes.end());
+		leaves.clear();
+		pool.clear();
+		root = free_branch = free_leaf = 0;
+		extra = 0;
+	}
+	void assign(const std::vector<S> &values) {
+		clear();
+		int n = int(values.size());
+		if (!n) return;
+		buffered = false;
+		reserve(values.size());
+		std::vector<int> path;
+		int blocks = (n - 1) / (capacity * 3 / 4) + 1;
+		auto finish = [&](int i) {
+			pull(i, nodes[i].left, root);
+			root = i;
+		};
+		for (int h = 0, l = 0; h < blocks; ++h) {
+			int r = int(std::int64_t(n) * (h + 1) / blocks);
+			int x = make();
+			leaf(x).build(pool, values.data() + l, r - l);
+			extra += leaf(x).bytes();
+			refresh(x);
+			if (root) {
+				int i = branch();
+				while (!path.empty() && nodes[path.back()].priority <= nodes[i].priority) {
+					finish(path.back());
+					path.pop_back();
+				}
+				nodes[i].left = root;
+				path.push_back(i);
+			}
+			root = x;
+			l = r;
+		}
+		while (!path.empty()) { finish(path.back()); path.pop_back(); }
+	}
+	void insert(int p, S value) {
+		bounds(p, p);
+		assert(size() < (1 << 30) - 1);
+		if constexpr (ordered) if (buffered) {
+			if (!p || p == size()) return push(p ? End::back : End::front, value);
+			materialize();
+		}
+		insert_inner(p, value);
+	}
+	S erase(int p) {
+		bounds(p, p + 1);
+		if constexpr (ordered) if (buffered) {
+			if (!p || p + 1 == size()) return pop(p ? End::back : End::front);
+			materialize();
+		}
+		return erase_inner(p);
+	}
+	S get(int p) { return prod(p, p + 1); }
+	void set(int p, S value) { bounds(p, p + 1); materialize(); update<true>(root, p, p + 1, value); }
+	S prod(int l, int r) { bounds(l, r); materialize(); return l == r ? e() : fold(root, l, r); }
+	template<class X>
+	[[gnu::always_inline]] X eval(X x) const requires std::is_invocable_r_v<X, const S &, X &> {
+		if constexpr (ordered) if (buffered) {
+			x = sides[0].back().product(x);
+			if (root) x = sum(root)(x);
+			return sides[1].back().product(x);
+		}
+		return sum(root)(x);
+	}
+	[[gnu::always_inline]] S all_prod() const {
+		S result = sum(root);
+		if constexpr (ordered) {
+			if (buffered) {
+				result = sides[0].back().product;
+				if (root) result = op(result, sum(root));
+				result = op(result, sides[1].back().product);
+			}
+		}
+		return result;
+	}
+	void apply(int p, const F &f) { apply(p, p + 1, f); }
+	void apply(int l, int r, const F &f) { bounds(l, r); materialize(); if (l != r) update<false>(root, l, r, f); }
+	void reverse(int l, int r) { bounds(l, r); materialize(); if (r - l > 1) root = flip(root, l, r); }
+	void rotate(int l, int m, int r) {
+		bounds(l, m); bounds(m, r);
+		if (l == m || m == r) return;
+		reverse(l, m);
+		reverse(m, r);
+		reverse(l, r);
+	}
+	void move(int l, int r, int p) {
+		bounds(l, r);
+		assert(0 <= p && p <= size() - (r - l));
+		if (p < l) rotate(p, l, r);
+		else if (l < p) rotate(l, r, p + r - l);
+	}
+	std::vector<S> to_vector() {
+		materialize();
+		std::vector<S> out;
+		out.reserve(size());
+		if (root) collect(root, out);
+		return out;
+	}
+};
+}
+
+template <class S, auto op, auto e, class F, auto mapping, auto composition, auto id, bool commutative = false>
+class LazyReversibleTreap;
+
+namespace reversible_treap_detail {
+template<class S, auto op, auto e, class F, auto mapping, auto composition, auto id>
+struct Storage {
+	using Leaf = Block<S, op, e, F, mapping>;
+	static constexpr bool packed = !std::is_same_v<S, bool> && std::is_trivially_copyable_v<S>
+		&& std::is_default_constructible_v<S> && sizeof(S) <= 8;
+};
+template<class S, auto op, auto e, class F, auto mapping, auto composition, auto id, bool commutative>
+using Packed = BlockTreap<S, op, e, F, mapping, composition, id,
+	std::conditional_t<commutative, typename Storage<S, op, e, F, mapping, composition, id>::Leaf,
+		Block<S, op, e, F, mapping, true>>, !commutative>;
+}
+
+template<class S, auto op, auto e, class F, auto mapping, auto composition, auto id, bool commutative>
+	requires reversible_treap_detail::Storage<S, op, e, F, mapping, composition, id>::packed
+class LazyReversibleTreap<S, op, e, F, mapping, composition, id, commutative>
+	: public reversible_treap_detail::Packed<S, op, e, F, mapping, composition, id, commutative> {
+	using Base = reversible_treap_detail::Packed<S, op, e, F, mapping, composition, id, commutative>;
+public:
+	using Base::Base;
+	void swap(LazyReversibleTreap &other) noexcept { Base::swap(other); }
+};
+
+#if defined(__GNUC__) && !defined(__clang__) && (defined(__x86_64__) || defined(__i386__))
+#pragma GCC pop_options
+#endif
+
+#line 9 "data_structure/lazy_reversible_treap.hpp"
+#include <memory>
+#line 13 "data_structure/lazy_reversible_treap.hpp"
+
+#if defined(__GNUC__) && !defined(__clang__) && (defined(__x86_64__) || defined(__i386__))
+#pragma GCC push_options
+#pragma GCC optimize("O3")
+#endif
+
+template <class S, auto op, auto e, class F, auto mapping, auto composition, auto id, bool commutative>
+class LazyReversibleTreap {
+	struct Empty {};
+	using Back = std::conditional_t<commutative, Empty, S>;
+	struct Node {
+		int left = 0, right = 0;
+		std::uint32_t count : 30 = 1;
+		std::uint32_t pending : 1 = 0;
+		std::uint32_t reversed : 1 = 0;
+		std::uint32_t priority;
+		S value, product;
+		[[no_unique_address]] Back back;
+		F lazy = id();
+		static Back make_back(const S &value) {
+			if constexpr (commutative) return {};
+			else return value;
+		}
+		Node(S value, std::uint32_t priority) : priority(priority), value(std::move(value)), product(this->value), back(make_back(this->value)) {}
+	};
+	std::vector<Node> t;
+	SplitMix64 rng;
+	int root = 0, free = 0;
+	bool lazy_applied = false;
+	int count(int x) const { return t[x].count; }
+	template <bool resize = true>
+	void pull(int x) {
+		auto &v = t[x];
+		int l = v.left, r = v.right;
+		if constexpr (resize) v.count = count(l) + count(r) + 1;
+		v.product = l ? op(t[l].product, v.value) : v.value;
+		if (r) v.product = op(std::move(v.product), t[r].product);
+		if constexpr (!commutative) {
+			v.back = r ? op(t[r].back, v.value) : v.value;
+			if (l) v.back = op(std::move(v.back), t[l].back);
+		}
+	}
+	void flip(int x) {
+		if (!x || count(x) == 1) return;
+		auto &v = t[x];
+		std::swap(v.left, v.right);
+		if constexpr (!commutative) std::swap(v.product, v.back);
+		v.reversed ^= 1;
+	}
+	void act(int x, const F &f) {
+		if (!x) return;
+		auto &v = t[x];
+		if (count(x) == 1) {
+			v.value = v.product = mapping(f, v.product, 1);
+			if constexpr (!commutative) v.back = v.product;
+			return;
+		}
+		v.product = mapping(f, v.product, count(x));
+		if constexpr (!commutative) v.back = mapping(f, v.back, count(x));
+		v.lazy = v.pending ? composition(f, v.lazy) : f;
+		v.pending = true;
+	}
+	void push(int x) {
+		auto &v = t[x];
+		if (v.reversed) {
+			flip(v.left);
+			flip(v.right);
+			v.reversed = 0;
+		}
+		if (v.pending) {
+			v.value = mapping(v.lazy, v.value, 1);
+			act(v.left, v.lazy);
+			act(v.right, v.lazy);
+			v.pending = false;
+		}
+	}
+	int make(S value) {
+		if (free) {
+			int x = free;
+			free = t[x].left;
+			t[x] = Node(std::move(value), std::uint32_t(rng()));
+			return x;
+		}
+		assert(t.size() <= (std::size_t(1) << 30) - 1);
+		t.emplace_back(std::move(value), std::uint32_t(rng()));
+		return int(t.size()) - 1;
+	}
+	std::pair<int, int> split(int x, int k) {
+		if (!x) return {0, 0};
+		if (!k) return {0, x};
+		if (k == count(x)) return {x, 0};
+		push(x);
+		int left = count(t[x].left);
+		if (k <= left) {
+			auto [a, b] = split(t[x].left, k);
+			t[x].left = b;
+			pull(x);
+			return {a, x};
+		}
+		auto [a, b] = split(t[x].right, k - left - 1);
+		t[x].right = a;
+		pull(x);
+		return {x, b};
+	}
+	int merge(int a, int b) {
+		if (!a || !b) return a | b;
+		if (t[a].priority > t[b].priority) {
+			push(a);
+			t[a].right = merge(t[a].right, b);
+			pull(a);
+			return a;
+		}
+		push(b);
+		t[b].left = merge(a, t[b].left);
+		pull(b);
+		return b;
+	}
+	int insert_node(int x, int p, int added) {
+		if (!x) return added;
+		if (t[added].priority >= t[x].priority) {
+			auto [a, b] = split(x, p);
+			t[added].left = a;
+			t[added].right = b;
+			pull(added);
+			return added;
+		}
+		push(x);
+		int left = count(t[x].left);
+		if (p <= left) t[x].left = insert_node(t[x].left, p, added);
+		else t[x].right = insert_node(t[x].right, p - left - 1, added);
+		pull(x);
+		return x;
+	}
+	int erase_node(int x, int p, S &value) {
+		push(x);
+		int left = count(t[x].left);
+		if (p == left) {
+			value = std::move(t[x].value);
+			int result = merge(t[x].left, t[x].right);
+			t[x].left = free;
+			free = x;
+			return result;
+		}
+		if (p < left) t[x].left = erase_node(t[x].left, p, value);
+		else t[x].right = erase_node(t[x].right, p - left - 1, value);
+		pull(x);
+		return x;
+	}
+	void set_node(int x, int p, S value) {
+		push(x);
+		int left = count(t[x].left);
+		if (p == left) t[x].value = std::move(value);
+		else if (p < left) set_node(t[x].left, p, std::move(value));
+		else set_node(t[x].right, p - left - 1, std::move(value));
+		pull<false>(x);
+	}
+	S fold(int x, int l, int r, bool reversed = false) const {
+		for (;;) {
+			const auto &v = t[x];
+			if (!l && r == count(x)) {
+				if constexpr (!commutative) if (reversed) return v.back;
+				return v.product;
+			}
+			int a = reversed ? v.right : v.left, b = reversed ? v.left : v.right;
+			int left = count(a);
+			reversed ^= v.reversed;
+			if (r <= left) { x = a; continue; }
+			if (left < l) { x = b; l -= left + 1; r -= left + 1; continue; }
+			S result = v.value;
+			if (l < left) result = op(fold(a, l, left, reversed), std::move(result));
+			if (left + 1 < r) result = op(std::move(result), fold(b, 0, r - left - 1, reversed));
+			return result;
+		}
+	}
+	S fold_lazy(int x, int l, int r, const F *carry = nullptr, bool reversed = false) const {
+		const auto &v = t[x];
+		if (!l && r == count(x)) {
+			S result = v.product;
+			if constexpr (!commutative) if (reversed) result = v.back;
+			return carry ? mapping(*carry, std::move(result), count(x)) : result;
+		}
+		F combined = id();
+		if (v.pending) {
+			combined = carry ? composition(*carry, v.lazy) : v.lazy;
+			carry = std::addressof(combined);
+		}
+		int a = reversed ? v.right : v.left, b = reversed ? v.left : v.right;
+		int left = count(a);
+		reversed ^= v.reversed;
+		if (r <= left) return fold_lazy(a, l, r, carry, reversed);
+		if (left < l) return fold_lazy(b, l - left - 1, r - left - 1, carry, reversed);
+		S result = carry ? mapping(*carry, v.value, 1) : v.value;
+		if (l < left) result = op(fold_lazy(a, l, left, carry, reversed), std::move(result));
+		if (left + 1 < r) result = op(std::move(result), fold_lazy(b, 0, r - left - 1, carry, reversed));
+		return result;
+	}
+	void apply_node(int x, int l, int r, const F &f) {
+		if (!l && r == count(x)) { act(x, f); return; }
+		push(x);
+		int left = count(t[x].left);
+		if (l < left) apply_node(t[x].left, l, std::min(r, left), f);
+		if (l <= left && left < r) t[x].value = mapping(f, t[x].value, 1);
+		if (left + 1 < r) apply_node(t[x].right, std::max(l - left - 1, 0), r - left - 1, f);
+		pull<false>(x);
+	}
+	int reverse_node(int x, int l, int r) {
+		if (!l && r == count(x)) { flip(x); return x; }
+		push(x);
+		int left = count(t[x].left);
+		if (r <= left) t[x].left = reverse_node(t[x].left, l, r);
+		else if (left < l) t[x].right = reverse_node(t[x].right, l - left - 1, r - left - 1);
+		else {
+			auto [a, b] = split(t[x].left, l);
+			auto [c, d] = split(t[x].right, r - left - 1);
+			flip(b);
+			flip(c);
+			t[x].left = merge(a, c);
+			t[x].right = merge(b, d);
+		}
+		if constexpr (!commutative) pull<false>(x);
+		return x;
+	}
+	void collect(int x, std::vector<S> &values) {
+		if (!x) return;
+		push(x);
+		collect(t[x].left, values);
+		values.push_back(t[x].value);
+		collect(t[x].right, values);
+	}
+	void bounds(int l, int r) const { assert(0 <= l && l <= r && r <= size()); (void)l; (void)r; }
+
+  public:
+	using value_type = S;
+	using action_type = F;
+	enum class End { front, back };
+	void push(End where, S value) { insert(where == End::front ? 0 : size(), std::move(value)); }
+	S pop(End where) { return erase(where == End::front ? 0 : size() - 1); }
+	explicit LazyReversibleTreap(std::uint64_t seed = 0) : rng(seed) { t.emplace_back(e(), 0); t[0].count = 0; }
+	explicit LazyReversibleTreap(const std::vector<S> &values, std::uint64_t seed = 0) : LazyReversibleTreap(seed) { assign(values); }
+	LazyReversibleTreap(const LazyReversibleTreap &) = default;
+	LazyReversibleTreap &operator=(const LazyReversibleTreap &) = default;
+	LazyReversibleTreap(LazyReversibleTreap &&other) : LazyReversibleTreap() { swap(other); }
+	LazyReversibleTreap &operator=(LazyReversibleTreap &&other) {
+		if (this != &other) { LazyReversibleTreap moved(std::move(other)); swap(moved); }
+		return *this;
+	}
+	void swap(LazyReversibleTreap &other) noexcept {
+		t.swap(other.t);
+		std::swap(rng, other.rng);
+		std::swap(root, other.root);
+		std::swap(free, other.free);
+		std::swap(lazy_applied, other.lazy_applied);
+	}
+	int size() const { return count(root); }
+	bool empty() const { return !root; }
+	void reserve(std::size_t n) { assert(n < (std::size_t(1) << 30)); t.reserve(n + 1); }
+	std::size_t memory_usage() const { return t.capacity() * sizeof(Node); }
+	void clear() { t.erase(t.begin() + 1, t.end()); root = free = 0; lazy_applied = false; }
+	void assign(const std::vector<S> &values) {
+		clear();
+		reserve(values.size());
+		std::vector<int> path;
+		for (const S &value : values) {
+			int x = make(value), last = 0;
+			while (!path.empty() && t[path.back()].priority <= t[x].priority) {
+				last = path.back(); path.pop_back(); pull(last);
+			}
+			t[x].left = last;
+			if (!path.empty()) t[path.back()].right = x;
+			path.push_back(x);
+		}
+		if (!path.empty()) root = path[0];
+		while (!path.empty()) { pull(path.back()); path.pop_back(); }
+	}
+	void insert(int p, S value) { bounds(p, p); root = insert_node(root, p, make(std::move(value))); }
+	S erase(int p) { bounds(p, p + 1); S value = e(); root = erase_node(root, p, value); return value; }
+	S get(int p) {
+		bounds(p, p + 1);
+		int x = root;
+		for (;;) {
+			push(x);
+			int left = count(t[x].left);
+			if (p == left) return t[x].value;
+			if (p < left) x = t[x].left;
+			else p -= left + 1, x = t[x].right;
+		}
+	}
+	void set(int p, S value) { bounds(p, p + 1); set_node(root, p, std::move(value)); }
+	S prod(int l, int r) { bounds(l, r); return l == r ? e() : lazy_applied ? fold_lazy(root, l, r) : fold(root, l, r); }
+	S all_prod() const { return t[root].product; }
+	template<class X>
+	[[gnu::always_inline]] X eval(X x) const requires std::is_invocable_r_v<X, const S &, X &> { return all_prod()(x); }
+	void apply(int p, const F &f) { apply(p, p + 1, f); }
+	void apply(int l, int r, const F &f) { bounds(l, r); if (l != r) { lazy_applied = true; apply_node(root, l, r, f); } }
+	void reverse(int l, int r) { bounds(l, r); if (r - l > 1) root = reverse_node(root, l, r); }
+	void rotate(int l, int m, int r) {
+		bounds(l, m); bounds(m, r);
+		if (l == m || m == r) return;
+		auto [a, b] = split(root, l);
+		auto [c, d] = split(b, m - l);
+		auto [f, g] = split(d, r - m);
+		root = merge(a, merge(f, merge(c, g)));
+	}
+	void move(int l, int r, int p) {
+		bounds(l, r);
+		assert(0 <= p && p <= size() - (r - l));
+		if (l == r || l == p) return;
+		auto [a, b] = split(root, l);
+		auto [c, d] = split(b, r - l);
+		auto [f, g] = split(merge(a, d), p);
+		root = merge(f, merge(c, g));
+	}
+	std::vector<S> to_vector() { std::vector<S> values; values.reserve(size()); collect(root, values); return values; }
+};
+
+#if defined(__GNUC__) && !defined(__clang__) && (defined(__x86_64__) || defined(__i386__))
+#pragma GCC pop_options
+#endif
+
+
+#line 1 "components/fast_io_queries.hpp"
+
+
+
+#line 1 "components/fast_io_residue_input.hpp"
+
+
+#line 1 "components/fast_io_bulk.hpp"
+
+
+
+#line 1 "components/compiler_features.hpp"
+
+
+
+#if defined(__x86_64__) || defined(__i386__)
+#define CP_X86 1
+#else
+#define CP_X86 0
+#endif
+#if CP_X86 && defined(__GNUC__) && !defined(__clang__)
+#define CP_GCC_X86 1
+#else
+#define CP_GCC_X86 0
+#endif
+#if CP_X86 && (defined(__GNUC__) || defined(__clang__))
+#define CP_GNU_X86 1
+#else
+#define CP_GNU_X86 0
+#endif
+#if CP_GCC_X86 && defined(__linux__) && defined(__x86_64__)
+#define CP_GCC_LINUX64 1
+#else
+#define CP_GCC_LINUX64 0
+#endif
+
+
+#line 5 "components/fast_io_bulk.hpp"
+
+#line 1 "components/fast_io_output.hpp"
+
+
+
+#line 1 "components/fast_io.hpp"
+
+
+
+#line 8 "components/fast_io.hpp"
+#include <charconv>
+#line 11 "components/fast_io.hpp"
+#include <cstdio>
+#include <cstring>
+#line 14 "components/fast_io.hpp"
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#line 18 "components/fast_io.hpp"
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+namespace fast_io_detail { struct BulkInput; struct BulkOutput; }
+
+class FastInput {
+	using byte = unsigned char;
+	friend struct fast_io_detail::BulkInput;
+	static constexpr std::size_t cap = 1 << 16;
+	FILE *file = nullptr;
+	std::unique_ptr<char[]> buf;
+	const char *current = "", *end = current;
+	std::string scratch;
+	char local[64];
+	void *map = nullptr;
+	std::size_t mapped = 0;
+	bool refill() {
+		if (!file) return false;
+		auto n = std::fread(buf.get(), 1, cap, file);
+		current = buf.get();
+		end = current + n;
+		return n;
+	}
+	bool skip() {
+		do {
+			while (current != end && byte(*current) <= ' ') ++current;
+			if (current != end) return true;
+		} while (refill());
+		return false;
+	}
+	static const char *scan(const char *p, const char *end) {
+		while (end - p >= 8) {
+			std::uint64_t x;
+			std::memcpy(&x, p, 8);
+			const auto mask = (x - 0x2121212121212121ULL) & ~x & 0x8080808080808080ULL;
+			if (mask) {
+				if constexpr (std::endian::native == std::endian::little) return p + std::countr_zero(mask) / 8;
+				break;
+			}
+			p += 8;
+		}
+		while (p != end && byte(*p) > ' ') ++p;
+		return p;
+	}
+public:
+	explicit FastInput(FILE *input = stdin) {
+#if defined(__unix__) || defined(__APPLE__)
+		struct stat st;
+		int fd = fileno(input);
+		auto offset = ftello(input);
+		if (fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			auto n = st.st_size - offset;
+			if (n <= 16384) {
+				if (n > off_t(sizeof local)) buf.reset(new char[n]);
+				char *p = buf ? buf.get() : local;
+				if (pread(fd, p, n, offset) == n) {
+					current = p;
+					end = p + n;
+					return;
+				}
+			}
+			mapped = st.st_size;
+			map = mmap(nullptr, mapped, PROT_READ, MAP_PRIVATE, fd, 0);
+			if (map != MAP_FAILED) {
+				current = static_cast<const char *>(map) + offset;
+				end = current + n;
+				return;
+			}
+			map = nullptr;
+		}
+#endif
+		file = input;
+		buf.reset(new char[cap]);
+	}
+	explicit FastInput(std::string_view input) : current(input.empty() ? "" : input.data()), end(current + input.size()) {}
+	FastInput(const FastInput &) = delete;
+	FastInput &operator=(const FastInput &) = delete;
+	~FastInput() {
+#if defined(__unix__) || defined(__APPLE__)
+		if (map) munmap(map, mapped);
+#endif
+	}
+	std::string_view token() {
+		if (!skip()) return {};
+		const char *begin = current;
+		current = scan(current, end);
+		if (current != end || !file) return {begin, std::size_t(current - begin)};
+		scratch.assign(begin, end);
+		while (refill()) {
+			current = scan(current, end);
+			scratch.append(buf.get(), current - buf.get());
+			if (current != end) break;
+		}
+		return scratch;
+	}
+	template <class T>
+	bool read(T &value) {
+		if constexpr (std::is_integral_v<T> && !std::is_same_v<T, bool>) {
+			if (!skip()) return false;
+			if constexpr (std::is_unsigned_v<T> && sizeof(T) == 4 && std::endian::native == std::endian::little) {
+				if (end - current >= 11) {
+					std::uint64_t x;
+					std::memcpy(&x, current, 8);
+					if (!(((x + 0x4646464646464646ULL) | (x - 0x3030303030303030ULL)) & 0x8080808080808080ULL)) {
+						x &= 0x0f0f0f0f0f0f0f0fULL;
+						x = (x * 10 + (x >> 8)) & 0x00ff00ff00ff00ffULL;
+						x = (x * 100 + (x >> 16)) & 0x0000ffff0000ffffULL;
+						std::uint64_t v = std::uint32_t(x * 10000 + (x >> 32));
+						int n = 8;
+						for (; n < 10 && byte(current[n]) - unsigned('0') < 10; ++n)
+							v = v * 10 + (current[n] - '0');
+						if (byte(current[n]) <= ' ' && v <= 0xffffffffULL) {
+							current += n;
+							value = T(v);
+							return true;
+						}
+					}
+				}
+			}
+			T v{};
+			auto result = std::from_chars(current, end, v);
+			if (result.ec == std::errc{} && (result.ptr != end ? byte(*result.ptr) <= ' ' : !file)) {
+				current = result.ptr;
+				value = v;
+				return true;
+			}
+		}
+		auto s = token();
+		if (s.empty()) return false;
+		if constexpr (std::is_same_v<T, bool>) {
+			assert(s == "0" || s == "1");
+			value = s[0] == '1';
+		} else if constexpr (std::is_integral_v<T>) {
+			auto result = std::from_chars(s.data(), s.data() + s.size(), value);
+			assert(result.ec == std::errc{} && result.ptr == s.data() + s.size());
+			(void)result;
+		} else value = T(s);
+		return true;
+	}
+};
+
+class FastOutput {
+	friend struct fast_io_detail::BulkOutput;
+	inline static constexpr auto quads = [] {
+		std::array<std::array<char, 4>, 10000> table{};
+		for (int i = 0; i < 10000; ++i)
+			table[i] = {char('0' + i / 1000), char('0' + i / 100 % 10), char('0' + i / 10 % 10), char('0' + i % 10)};
+		return table;
+	}();
+	FILE *file;
+	char local[128], *data = local;
+	std::unique_ptr<char[]> heap;
+	std::size_t cap = sizeof local, length = 0;
+	char *reserve(std::size_t n) {
+		if (n > cap - length) [[unlikely]] {
+			if ((heap || n > 65536 - length) && !flush()) throw std::runtime_error("output failed");
+			if (!heap || n > cap) {
+				auto size = std::max(n, heap ? 2 * cap : std::size_t(65536) << (n > 65536));
+				heap.reset(new char[size]);
+				cap = size;
+				if (length) std::memcpy(heap.get(), local, length);
+				data = heap.get();
+			}
+		}
+		return data + length;
+	}
+
+public:
+	explicit FastOutput(FILE *output = stdout) : file(output) {}
+	FastOutput(const FastOutput &) = delete;
+	FastOutput &operator=(const FastOutput &) = delete;
+	~FastOutput() { flush(); }
+	bool flush() {
+		std::size_t offset = 0;
+		while (offset < length) {
+			auto n = std::fwrite(data + offset, 1, length - offset, file);
+			if (!n) {
+				std::memmove(data, data + offset, length - offset);
+				length -= offset;
+				return false;
+			}
+			offset += n;
+		}
+		length = 0;
+		return std::fflush(file) == 0;
+	}
+	void write(char c) { *reserve(1) = c; ++length; }
+	void write(__uint128_t value) {
+		if (value <= UINT64_MAX) return write(std::uint64_t(value));
+		write(value / 10000);
+		write(std::string_view(quads[value % 10000].data(), 4));
+	}
+	void write(__int128_t value) {
+		__uint128_t mag = __uint128_t(value);
+		if (value < 0) write('-'), mag = 0 - mag;
+		write(mag);
+	}
+	void write(std::string_view s) {
+		char *out = reserve(s.size());
+		if (!s.empty()) std::memcpy(out, s.data(), s.size());
+		length += s.size();
+	}
+	template <class T> requires std::is_integral_v<T>
+	void write(T value) {
+		char *out = reserve(32);
+		if constexpr (std::is_same_v<T, bool>) *out = '0' + value, ++length;
+		else if constexpr (std::is_unsigned_v<T> && sizeof(T) == 4) {
+			char *p = out;
+			if (value >= 100000000) {
+				auto high = value / 100000000, low = value % 100000000;
+				p = std::to_chars(p, p + 2, high).ptr;
+				std::memcpy(p, quads[low / 10000].data(), 4);
+				std::memcpy(p + 4, quads[low % 10000].data(), 4);
+				p += 8;
+			} else if (value >= 10000) {
+				p = std::to_chars(p, p + 4, value / 10000).ptr;
+				std::memcpy(p, quads[value % 10000].data(), 4);
+				p += 4;
+			} else p = std::to_chars(p, p + 4, value).ptr;
+			length += p - out;
+		} else length += std::to_chars(out, out + 32, value).ptr - out;
+	}
+	template <class T> requires requires(const T &value, char *out) { value.decimal_capacity(); value.to_chars(out); }
+	void write(const T &value) {
+		char *out = reserve(value.decimal_capacity());
+		length += value.to_chars(out) - out;
+	}
+	template <class T>
+	void println(const T &value) { write(value); write('\n'); }
+};
+
+
+#line 5 "components/fast_io_output.hpp"
+#include <limits>
+#line 7 "components/fast_io_output.hpp"
+
+namespace fast_io_detail {
+struct BulkOutput {
+	static char *small(char *out, std::uint32_t value) {
+		unsigned n = 1 + (value >= 10) + (value >= 100) + (value >= 1000);
+		if constexpr (std::endian::native == std::endian::little) {
+			std::uint32_t word;
+			std::memcpy(&word, FastOutput::quads[value].data(), 4);
+			word >>= (4 - n) * 8;
+			std::memcpy(out, &word, 4);
+		} else std::memcpy(out, FastOutput::quads[value].data() + 4 - n, n);
+		return out + n;
+	}
+	static char *number(char *out, std::uint32_t value) {
+		if (value >= 100000000) {
+			out = small(out, value / 100000000);
+			value %= 100000000;
+			std::memcpy(out, FastOutput::quads[value / 10000].data(), 4);
+			std::memcpy(out + 4, FastOutput::quads[value % 10000].data(), 4);
+			return out + 8;
+		}
+		if (value >= 10000) {
+			out = small(out, value / 10000);
+			std::memcpy(out, FastOutput::quads[value % 10000].data(), 4);
+			return out + 4;
+		}
+		return small(out, value);
+	}
+	template<std::size_t Fields, class Read>
+#if defined(__GNUC__) || defined(__clang__)
+	[[gnu::noinline]]
+#endif
+	static void records(FastOutput &out, std::size_t count, Read read) {
+		constexpr auto bytes = 11 * Fields;
+		constexpr auto block = std::max<std::size_t>(1, (1 << 16) / bytes);
+		for (std::size_t base = 0; base < count;) {
+			const auto n = std::min(count - base, block);
+			char *begin = out.reserve(n * bytes), *p = begin;
+			for (std::size_t i = 0; i < n; ++i) {
+				auto values = read(base + i);
+				for (std::size_t j = 0; j < Fields; ++j) {
+					p = number(p, std::uint32_t(values[j]));
+					*p++ = j + 1 == Fields ? '\n' : ' ';
+				}
+			}
+			out.length += p - begin;
+			base += n;
+		}
+	}
+	static void write(FastOutput &out, std::string_view text) {
+		if (text.size() <= (1 << 16)) return out.write(text);
+		if (out.length && !out.flush()) throw std::runtime_error("output failed");
+		std::size_t done = 0;
+		while (done < text.size()) {
+			const auto written = std::fwrite(text.data() + done, 1, text.size() - done, out.file);
+			if (!written) throw std::runtime_error("output failed");
+			done += written;
+		}
+	}
+};
+
+}
+
+template<std::size_t Fields, class Read>
+void write_unsigned_records(FastOutput &output, std::size_t count, Read read) {
+	static_assert(Fields > 0 && Fields <= std::numeric_limits<std::size_t>::max() / 11);
+	fast_io_detail::BulkOutput::records<Fields>(output, count, std::move(read));
+}
+
+
+#line 8 "components/fast_io_bulk.hpp"
+#include <span>
+#line 10 "components/fast_io_bulk.hpp"
+
+#if CP_GCC_LINUX64
+#include <immintrin.h>
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+namespace fast_io_detail {
+struct BulkInput {
+	alignas(32) static inline constexpr auto rows = [] {
+		std::array<std::array<unsigned char, 16>, 11> r{};
+		for (int n = 0; n <= 10; ++n)
+			for (int i = 0; i < 16; ++i) r[n][i] = i < 16 - n ? 128 : i - (16 - n);
+		return r;
+	}();
+	static constexpr std::size_t kChunk = 1 << 17, kCapacity = kChunk / 4 + 66;
+
+	static unsigned separators(__m256i bytes) {
+		return unsigned(_mm256_movemask_epi8(_mm256_cmpeq_epi8(_mm256_max_epu8(bytes, _mm256_set1_epi8(' ')), _mm256_set1_epi8(' '))));
+	}
+
+	template <bool Signed = false>
+	[[gnu::always_inline]] static __m256i two(const char *&p, __m256i &invalid, unsigned *signs = nullptr) {
+		const auto bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
+		const unsigned sep = separators(bytes), a = std::countr_zero(sep), b = std::countr_zero(sep & (sep - 1));
+		unsigned n0 = 0, n1 = 0;
+		if constexpr (Signed) {
+			if (a < 1 || a > 11 || b <= a + 1 || b - a - 1 > 11) [[unlikely]] {
+				invalid = _mm256_set1_epi32(-1);
+				p += std::min(b + 1, 32u);
+				*signs = 0;
+				return _mm256_setzero_si256();
+			}
+			n0 = p[0] == '-', n1 = p[a + 1] == '-';
+			*signs = n0 | (n1 << 1);
+		}
+		if (a < n0 + 1 || a - n0 > 10 || b <= a + n1 + 1 || b - a - n1 - 1 > 10) [[unlikely]] {
+			invalid = _mm256_set1_epi32(-1);
+			p += std::min(b + 1, 32u);
+			return _mm256_setzero_si256();
+		}
+		auto window = bytes;
+		if constexpr (Signed) window = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1 + n1)), _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + n0)));
+		else window = _mm256_inserti128_si256(bytes, _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + a + 1)), 1);
+		const auto control = _mm256_set_m128i(_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[b - a - n1 - 1].data())),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[a - n0].data())));
+		const auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(window, _mm256_set1_epi8('0')), control);
+		invalid = _mm256_or_si256(invalid, _mm256_subs_epu8(digits, _mm256_set1_epi8(9)));
+		p += b + 1;
+		return _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+	}
+
+	template <bool Signed = false>
+	static std::uint32_t one(const char *&p, bool &bad) {
+		bool negative = false;
+		if constexpr (Signed) negative = *p == '-', p += negative;
+		const auto bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p));
+		const auto spaces = _mm_cmpeq_epi8(_mm_max_epu8(bytes, _mm_set1_epi8(' ')), _mm_set1_epi8(' '));
+		const unsigned n = std::countr_zero(unsigned(_mm_movemask_epi8(spaces)) | 0x10000u);
+		if (n < 1 || n > 10) [[unlikely]] {
+			bad = true;
+			p += std::min(n + 1, 16u);
+			return 0;
+		}
+		const auto digits = _mm_shuffle_epi8(_mm_sub_epi8(bytes, _mm_set1_epi8('0')),
+			_mm_loadu_si128(reinterpret_cast<const __m128i *>(rows[n].data())));
+		const auto invalid = _mm_subs_epu8(digits, _mm_set1_epi8(9));
+		bad |= !_mm_testz_si128(invalid, invalid);
+		const auto groups = _mm_madd_epi16(_mm_maddubs_epi16(digits, _mm_set1_epi16(0x010a)), _mm_set1_epi32(0x00010064));
+		const auto halves = _mm_madd_epi16(_mm_packus_epi32(groups, groups), _mm_set1_epi32(0x00012710));
+		const std::uint64_t value = std::uint64_t(unsigned(_mm_cvtsi128_si32(halves))) * 100000000 + unsigned(_mm_extract_epi32(halves, 1));
+		if constexpr (Signed) bad |= value > 2147483647ULL + negative;
+		else bad |= value > 0xffffffffULL;
+		p += n + 1;
+		return negative ? 0u - std::uint32_t(value) : std::uint32_t(value);
+	}
+
+	static const char *after_separator(const char *p) {
+		const unsigned mask = separators(_mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)));
+		return mask ? p + std::countr_zero(mask) + 1 : nullptr;
+	}
+
+	template <bool Signed = false>
+	static std::size_t lockstep(const char *(&streams)[4], const char *const (&end)[4], unsigned *const (&out)[4], __m256i &invalid) {
+		const char *p[4] = {streams[0], streams[1], streams[2], streams[3]};
+		std::size_t done = 0;
+		for (;;) {
+			std::ptrdiff_t left = end[0] - p[0];
+			for (int k = 1; k < 4; ++k) left = std::min(left, end[k] - p[k]);
+			const auto steps = std::min(left / 33, std::ptrdiff_t((kCapacity - done) / 2));
+			if (steps <= 0) break;
+			for (auto j = steps; j; --j, done += 2) {
+				unsigned signs0 = 0, signs1 = 0, signs2 = 0, signs3 = 0;
+				const auto g0 = two<Signed>(p[0], invalid, &signs0), g1 = two<Signed>(p[1], invalid, &signs1), g2 = two<Signed>(p[2], invalid, &signs2), g3 = two<Signed>(p[3], invalid, &signs3);
+				const auto k = _mm256_set1_epi32(0x00012710);
+				const auto h01 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g0, g1), k));
+				const auto h23 = _mm256_castsi256_ps(_mm256_madd_epi16(_mm256_packus_epi32(g2, g3), k));
+				const auto high = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0x88));
+				const auto low = _mm256_castps_si256(_mm256_shuffle_ps(h01, h23, 0xdd));
+				auto max_high = _mm256_set1_epi32(42), max_low = _mm256_set1_epi32(94967295);
+				auto signs = _mm256_setzero_si256();
+				if constexpr (Signed) {
+					signs = _mm256_setr_epi32(signs0 & 1, signs1 & 1, signs2 & 1, signs3 & 1, signs0 >> 1, signs1 >> 1, signs2 >> 1, signs3 >> 1);
+					max_high = _mm256_set1_epi32(21), max_low = _mm256_add_epi32(_mm256_set1_epi32(47483647), signs);
+				}
+				const auto overflow = _mm256_or_si256(_mm256_cmpgt_epi32(high, max_high),
+					_mm256_and_si256(_mm256_cmpeq_epi32(high, max_high), _mm256_cmpgt_epi32(low, max_low)));
+				invalid = _mm256_or_si256(invalid, overflow);
+				auto value = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+				if constexpr (Signed) {
+					const auto mask = _mm256_sub_epi32(_mm256_setzero_si256(), signs);
+					value = _mm256_sub_epi32(_mm256_xor_si256(value, mask), mask);
+				}
+				const auto q = _mm256_permutevar8x32_epi32(value, _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7));
+				const auto q01 = _mm256_castsi256_si128(q), q23 = _mm256_extracti128_si256(q, 1);
+				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[0] + done), q01);
+				_mm_storeh_pd(reinterpret_cast<double *>(out[1] + done), _mm_castsi128_pd(q01));
+				_mm_storel_epi64(reinterpret_cast<__m128i *>(out[2] + done), q23);
+				_mm_storeh_pd(reinterpret_cast<double *>(out[3] + done), _mm_castsi128_pd(q23));
+			}
+		}
+		for (int k = 0; k < 4; ++k) streams[k] = p[k];
+		return done;
+	}
+
+	template <bool Signed = false, class Emit>
+	static std::size_t chunk_blocks(const char *&p, const char *limit, std::size_t count, unsigned *const (&out)[4], Emit &&emit) {
+		const auto bytes = std::min({kChunk, 2 * (count - 32), std::size_t(limit - p) - 64}) & ~std::size_t(3);
+		const std::size_t stream = bytes / 4;
+		const char *p1 = after_separator(p + stream), *p2 = after_separator(p + 2 * stream);
+		const char *p3 = after_separator(p + 3 * stream), *last = after_separator(p + bytes);
+		if (!p1 || !p2 || !p3 || !last) return 0;
+		const char *s[4] = {p, p1, p2, p3}, *const end[4] = {p1, p2, p3, last};
+		auto invalid = _mm256_setzero_si256();
+		const auto done = lockstep<Signed>(s, end, out, invalid);
+		bool bad = !_mm256_testz_si256(invalid, invalid);
+		std::size_t n[4];
+		for (int k = 0; k < 4; ++k) {
+			n[k] = done;
+			while (s[k] < end[k] && n[k] < kCapacity) out[k][n[k]++] = one<Signed>(s[k], bad);
+			bad |= s[k] != end[k];
+		}
+		const auto parsed = n[0] + n[1] + n[2] + n[3];
+		if (bad || parsed > count) return 0;
+		for (int k = 0; k < 4; ++k) emit(out[k], n[k]);
+		p = last;
+		return parsed;
+	}
+
+	static std::size_t chunk(const char *&p, const char *limit, unsigned *dst, std::size_t count, unsigned *scratch) {
+		unsigned *const out[4] = {dst, scratch, scratch + kCapacity, scratch + 2 * kCapacity};
+		bool first = true;
+		unsigned *next = dst;
+		return chunk_blocks(p, limit, count, out, [&](const unsigned *values, std::size_t n) {
+			if (!first) std::memcpy(next, values, n * sizeof(unsigned));
+			first = false;
+			next += n;
+		});
+	}
+
+	template <bool Signed = false, class Emit>
+	static void read_blocks(FastInput &in, std::size_t count, Emit emit) {
+		std::unique_ptr<unsigned[]> scratch;
+		std::size_t done = 0;
+		bool chunks = true;
+		while (done < count) {
+			const char *p = in.current;
+			while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
+			while (chunks && count - done >= 1024 && in.end - p >= 1088) {
+				const auto stride = std::min(kCapacity, count / 4 * 2 + 66);
+				if (!scratch) scratch = std::make_unique_for_overwrite<unsigned[]>(4 * stride);
+				unsigned *const out[4] = {scratch.get(), scratch.get() + stride, scratch.get() + 2 * stride, scratch.get() + 3 * stride};
+				const auto parsed = chunk_blocks<Signed>(p, in.end, count - done, out, emit);
+				if (!parsed) {
+					chunks = false;
+					break;
+				}
+				done += parsed;
+			}
+			unsigned tail[64];
+			std::size_t used = 0;
+			while (!Signed && done + 2 <= count && in.end - p >= 32) {
+				const char *next = p;
+				auto invalid = _mm256_setzero_si256();
+				const auto groups = two(next, invalid);
+				if (!_mm256_testz_si256(invalid, invalid)) break;
+				const auto halves = _mm256_madd_epi16(_mm256_packus_epi32(groups, groups), _mm256_set1_epi32(0x00012710));
+				const unsigned h0 = _mm256_extract_epi32(halves, 0), l0 = _mm256_extract_epi32(halves, 1);
+				const unsigned h1 = _mm256_extract_epi32(halves, 4), l1 = _mm256_extract_epi32(halves, 5);
+				if (h0 > 42 || (h0 == 42 && l0 > 94967295) || h1 > 42 || (h1 == 42 && l1 > 94967295)) break;
+				tail[used++] = h0 * 100000000 + l0;
+				tail[used++] = h1 * 100000000 + l1;
+				if (used == 64) {
+					emit(tail, used);
+					used = 0;
+				}
+				done += 2;
+				p = next;
+			}
+			if (used) emit(tail, used);
+			in.current = p;
+			if (done < count) {
+				std::conditional_t<Signed, std::int32_t, unsigned> value = 0;
+				in.read(value);
+				emit(reinterpret_cast<unsigned *>(&value), 1);
+				++done;
+			}
+		}
+	}
+
+	static void read(FastInput &in, unsigned *out, std::size_t count) {
+		read_blocks(in, count, [&](const unsigned *values, std::size_t n) {
+			std::memcpy(out, values, n * sizeof(unsigned));
+			out += n;
+		});
+	}
+
+};
+}
+#pragma GCC pop_options
+#endif
+
+
+namespace fast_io_detail {
+#if CP_GCC_LINUX64
+inline bool bulk_available() {
+#if defined(__AVX2__)
+	return true;
+#else
+	return __builtin_cpu_supports("avx2");
+#endif
+}
+#endif
+template <class Emit, class T, std::size_t... I>
+void emit_record(Emit &emit, const T *values, std::index_sequence<I...>) {
+	emit(values[I]...);
+}
+}
+
+template <class Emit>
+void read_unsigned_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (fast_io_detail::bulk_available()) {
+		fast_io_detail::BulkInput::read_blocks(input, count, emit);
+		return;
+	}
+#endif
+	std::uint32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+inline void read_unsigned(FastInput &input, std::span<std::uint32_t> out) {
+	read_unsigned_blocks(input, out.size(), [&](const std::uint32_t *values, std::size_t count) {
+		std::memcpy(out.data(), values, count * sizeof(std::uint32_t));
+		out = out.subspan(count);
+	});
+}
+
+template <std::size_t Fields, class Emit>
+void read_unsigned_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::uint32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_unsigned_blocks(input, count * Fields, [&](const std::uint32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+template <class Emit>
+void read_signed_blocks(FastInput &input, std::size_t count, Emit emit) {
+#if CP_GCC_LINUX64
+	if (fast_io_detail::bulk_available()) {
+		fast_io_detail::BulkInput::read_blocks<true>(input, count, [&](const unsigned *values, std::size_t n) {
+			emit(reinterpret_cast<const std::int32_t *>(values), n);
+		});
+		return;
+	}
+#endif
+	std::int32_t values[64];
+	while (count) {
+		const auto n = std::min<std::size_t>(count, 64);
+		for (std::size_t i = 0; i < n; ++i) input.read(values[i]);
+		emit(values, n);
+		count -= n;
+	}
+}
+
+template <std::size_t Fields, class Emit>
+void read_signed_records(FastInput &input, std::size_t count, Emit emit) {
+	static_assert(Fields > 0);
+	if (count > std::numeric_limits<std::size_t>::max() / Fields) throw std::length_error("input size");
+	std::array<std::int32_t, Fields> pending;
+	std::size_t used = 0;
+	constexpr auto indices = std::make_index_sequence<Fields>();
+	read_signed_blocks(input, count * Fields, [&](const std::int32_t *values, std::size_t n) {
+		std::size_t i = 0;
+		if (used) {
+			while (used < Fields && i < n) pending[used++] = values[i++];
+			if (used == Fields) {
+				fast_io_detail::emit_record(emit, pending.data(), indices);
+				used = 0;
+			}
+		}
+		for (; i < n && n - i >= Fields; i += Fields) fast_io_detail::emit_record(emit, values + i, indices);
+		while (i < n) pending[used++] = values[i++];
+	});
+}
+
+
+#line 4 "components/fast_io_residue_input.hpp"
+#include <optional>
+namespace fast_io_detail {
+#if CP_GCC_LINUX64
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2\")")
+#pragma GCC optimize("O3")
+struct ResidueParser {
+	struct alignas(32) Shuffle {
+		std::array<signed char, 32> first, second;
+	};
+	static constexpr auto slot = [](unsigned mask) { return mask * 3718277101u >> 24; };
+	static inline constexpr auto table = [] {
+		struct {
+			Shuffle controls[256];
+			std::uint64_t keys[256];
+		} t{};
+		for (auto &key : t.keys) key = ~std::uint64_t(0);
+		for (int i = 0; i < 81; ++i) {
+			Shuffle row;
+			row.first.fill(-1);
+			row.second.fill(-1);
+			std::uint64_t mask = 0;
+			int start = 0, code = i;
+			for (int j = 0; j < 4; ++j, code /= 3) {
+				const int n = 7 + code % 3;
+				auto &v = j % 2 ? row.second : row.first;
+				for (int k = 0; k < n; ++k) v[16 * (1 + j / 2) - n + k] = start + k - 8 * j;
+				mask |= 1ULL << (start + n);
+				start += n + 1;
+			}
+			const auto index = slot(unsigned(mask >> 8));
+			assert(t.keys[index] == ~std::uint64_t(0));
+			t.keys[index] = mask;
+			t.controls[index] = row;
+		}
+		return t;
+	}();
+	static __m256i load(const char *p) { return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)); }
+	static __m256i digits(const char *p) { return _mm256_sub_epi8(load(p), _mm256_set1_epi8('0')); }
+	static unsigned separators(__m256i values) { return _mm256_movemask_epi8(values); }
+	static __m256i groups(__m256i bytes, const std::array<signed char, 32> &row) {
+		const auto order = _mm256_load_si256(reinterpret_cast<const __m256i *>(row.data()));
+		const auto v = _mm256_shuffle_epi8(bytes, order);
+		return _mm256_madd_epi16(_mm256_maddubs_epi16(v, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+	}
+	static __m256 halves(__m256i a, __m256i b, const Shuffle &row) {
+		const auto pairs = _mm256_packus_epi32(groups(a, row.first), groups(b, row.second));
+		return _mm256_castsi256_ps(_mm256_madd_epi16(pairs, _mm256_set1_epi32(0x00012710)));
+	}
+	static __m256i join(__m256 x, __m256 y) {
+		const auto high = _mm256_castps_si256(_mm256_shuffle_ps(x, y, 0x88));
+		const auto low = _mm256_castps_si256(_mm256_shuffle_ps(x, y, 0xdd));
+		const auto values = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
+		return _mm256_permute4x64_epi64(values, 0xd8);
+	}
+	static bool nine(const char *p, unsigned *out) {
+		const auto a = digits(p), b = digits(p + 8), c = digits(p + 40), d = digits(p + 48);
+		constexpr unsigned m0 = (1u << 9) | (1u << 19) | (1u << 29), m1 = (m0 >> 8) | (1u << 31);
+		constexpr auto &row = table.controls[slot(m1)];
+		const auto bad = (separators(a) ^ m0) | (separators(b) ^ m1) | (separators(c) ^ m0) | (separators(d) ^ m1);
+		if (bad) return false;
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out), join(halves(a, b, row), halves(c, d, row)));
+		return true;
+	}
+	static bool one(const char *p, unsigned *out) {
+		const auto bytes = digits(p);
+		if (separators(bytes) != 0xaaaaaaaa) return false;
+		const auto values = _mm256_and_si256(bytes, _mm256_set1_epi16(15));
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out), _mm256_cvtepu16_epi32(_mm256_castsi256_si128(values)));
+		_mm256_storeu_si256(reinterpret_cast<__m256i *>(out + 8), _mm256_cvtepu16_epi32(_mm256_extracti128_si256(values, 1)));
+		return true;
+	}
+#if defined(__AVX512VBMI__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__BMI2__)
+	static constexpr int batch = 6;
+	static constexpr auto slot_six = [](std::uint64_t mask) { return mask * 11727473301560882149ULL >> 56; };
+	struct alignas(64) Entry {
+		unsigned char order[56];
+		std::uint64_t key;
+	};
+	static inline constexpr auto table_six = [] {
+		std::array<Entry, 256> a{};
+		for (auto &entry : a) entry.key = ~std::uint64_t(0);
+		for (int i = 0; i < 729; ++i) {
+			Entry row{};
+			int at = 0;
+			for (int j = 0, z = i; j < 6; ++j, z /= 3) {
+				const int n = 7 + z % 3;
+				for (int k = 0; k < 8; ++k) row.order[8 * j + k] = n + k < 8 ? at + n : at + n + k - 8;
+				row.order[48 + j] = n == 9 ? at : at + n;
+				at += n;
+				row.key |= 1ULL << at++;
+			}
+			auto &entry = a[slot_six(row.key)];
+			if (entry.key == ~std::uint64_t(0) || entry.key < row.key) entry = row;
+		}
+		return a;
+	}();
+#if defined(__AVX512VBMI2__)
+	static bool mixed(const char *p, const char *limit, std::size_t count) {
+		int short_fields = 0;
+		constexpr int sample = 16;
+		const auto gap = std::min<std::size_t>((limit - p - 64) / (sample - 1), count / sample * 4);
+		for (int i = 0; i < sample; ++i) {
+			const auto x = _mm512_cmplt_epi8_mask(_mm512_loadu_si512(p + gap * i), _mm512_set1_epi8('0'));
+			short_fields += std::popcount((x >> 10) & ~(x | (x >> 1)));
+		}
+		return short_fields >= 4;
+	}
+	[[gnu::always_inline]] static __m512i varied_six(__m512i bytes, std::uint64_t spaces, std::uint64_t &mismatch) {
+		static constexpr auto layout = [] {
+			struct alignas(64) Layout { signed char index[64], last[64], prev[64], shift[64]; };
+			Layout t{};
+			for (int i = 0; i < 64; ++i) {
+				const int j = i < 48 ? i / 8 : i % 6;
+				t.index[i] = i;
+				t.last[i] = j;
+				t.prev[i] = j - 1;
+				t.shift[i] = i < 48 ? i % 8 - 8 : i < 54 ? -9 : -2;
+			}
+			return t;
+		}();
+		const auto ends = _mm512_mask_compress_epi8(_mm512_set1_epi8(-1), spaces, _mm512_load_si512(layout.index));
+		const auto last = _mm512_permutexvar_epi8(_mm512_load_si512(layout.last), ends);
+		const auto prev = _mm512_permutexvar_epi8(_mm512_load_si512(layout.prev), ends);
+		const auto order = _mm512_add_epi8(last, _mm512_load_si512(layout.shift));
+		mismatch |= _mm512_cmpgt_epu8_mask(_mm512_sub_epi8(order, prev), _mm512_set1_epi8(8)) & (63ULL << 54);
+		return _mm512_maskz_permutexvar_epi8(_mm512_cmpgt_epi8_mask(order, prev), order, _mm512_sub_epi8(bytes, _mm512_set1_epi8('0')));
+	}
+#endif
+	template <bool Flexible>
+	[[gnu::always_inline]] static __m256i six(const char *&p, std::uint64_t &mismatch) {
+		const auto bytes = _mm512_loadu_si512(p);
+		const auto spaces = _mm512_cmplt_epi8_mask(bytes, _mm512_set1_epi8('0'));
+		const auto end = _pdep_u64(32, spaces);
+		const auto mask = (end ^ (end - 1)) & spaces;
+		const auto &entry = table_six[slot_six(mask)];
+		p += std::countr_zero(end) + 1;
+		__m512i z;
+#if defined(__AVX512VBMI2__)
+		if (Flexible || entry.key != mask) [[unlikely]] z = varied_six(bytes, spaces, mismatch);
+		else
+#else
+		mismatch |= entry.key ^ mask;
+#endif
+			z = _mm512_permutexvar_epi8(_mm512_load_si512(&entry), _mm512_subs_epu8(bytes, _mm512_set1_epi8('0')));
+		const auto pairs = _mm512_maddubs_epi16(z, _mm512_set1_epi16(0x010a));
+		const auto groups = _mm512_madd_epi16(pairs, _mm512_set1_epi32(0x00010064));
+		const auto low = _mm256_madd_epi16(_mm512_cvtepi32_epi16(groups), _mm256_set1_epi32(0x00012710));
+		const auto high = _mm256_cvtepu8_epi32(_mm512_extracti32x4_epi32(z, 3));
+		return _mm256_add_epi32(low, _mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)));
+	}
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
+		std::uint64_t mismatch = 0;
+		const auto u = six<Flexible>(s, mismatch), v = six<Flexible>(t, mismatch);
+		if (mismatch) return false;
+		_mm256_mask_storeu_epi32(x, 63, u);
+		_mm256_mask_storeu_epi32(y, 63, v);
+		return true;
+	}
+#else
+	static constexpr int batch = 4;
+	[[gnu::always_inline]] static __m256 four(const char *&p, std::uint64_t &mismatch) {
+		const auto a = digits(p), b = digits(p + 8);
+		const unsigned high = separators(b);
+		const auto mask = separators(a) | (std::uint64_t(high) << 8);
+		const auto i = slot(high);
+		mismatch |= table.keys[i] ^ mask;
+		p = p + 40 - std::countl_zero(high);
+		return halves(a, b, table.controls[i]);
+	}
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool decode(const char *&s, const char *&t, unsigned *x, unsigned *y) {
+		std::uint64_t mismatch = 0;
+		const auto v = join(four(s, mismatch), four(t, mismatch));
+		if (mismatch) return false;
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(x), _mm256_castsi256_si128(v));
+		_mm_storeu_si128(reinterpret_cast<__m128i *>(y), _mm256_extracti128_si256(v, 1));
+		return true;
+	}
+#endif
+	static constexpr std::size_t min_count = batch == 6 ? 256 : 1024;
+	static bool enough(std::size_t count, std::ptrdiff_t bytes) {
+		return count >= min_count && bytes >= (batch == 6 ? 384 : 1088);
+	}
+	template <bool Flexible>
+	[[gnu::always_inline]] static bool pair(const char *&a, const char *&b, unsigned *x, unsigned *y, unsigned &fails) {
+		const char *s = a, *t = b;
+		if (!decode<Flexible>(s, t, x, y)) [[unlikely]] {
+			if (!fails) return false;
+			--fails;
+			bool bad = false;
+			for (int k = 0; k < batch; ++k) {
+				x[k] = BulkInput::one(a, bad);
+				y[k] = BulkInput::one(b, bad);
+			}
+			return !bad;
+		}
+		a = s;
+		b = t;
+		return true;
+	}
+	template <bool Flexible>
+	[[gnu::noinline]] static void varied(const char *&p, const char *limit, unsigned *&out, std::size_t &count) {
+		constexpr std::size_t stream = 32768;
+		alignas(32) unsigned scratch[3][stream / 2 + 32];
+		while (enough(count, limit - p)) {
+			const auto cap = Flexible || batch == 4 ? (count - 64) / 2 : 2 * (count - 64);
+			const auto len = std::min({stream, cap, std::size_t(limit - p - 128) / 4});
+			const char *cur[4] = {p}, *end[4];
+			unsigned *dst[4] = {out, scratch[0], scratch[1], scratch[2]};
+			for (int i = 0; i < 4; ++i) {
+				end[i] = BulkInput::after_separator(p + (i + 1) * len);
+				if (!end[i]) return;
+				if (i != 3) cur[i + 1] = end[i];
+			}
+			unsigned done = 0, fails = len / 512 + 4;
+			for (;;) {
+				auto left = end[0] - cur[0];
+				for (int i = 1; i < 4; ++i) left = std::min(left, end[i] - cur[i]);
+				if (left < 11 * batch) break;
+				for (auto steps = left / (11 * batch); steps; --steps, done += batch) {
+					if (!pair<Flexible>(cur[0], cur[1], dst[0] + done, dst[1] + done, fails)) return;
+					if (!pair<Flexible>(cur[2], cur[3], dst[2] + done, dst[3] + done, fails)) return;
+				}
+			}
+			bool bad = false;
+			unsigned total = 0;
+			for (int i = 0; i < 4; ++i) {
+				unsigned n = done;
+				while (cur[i] < end[i] && !bad) dst[i][n++] = BulkInput::one(cur[i], bad);
+				if (bad || cur[i] != end[i] || total + n > count) return;
+				if (i) std::memcpy(out + total, dst[i], n * sizeof(unsigned));
+				total += n;
+			}
+			count -= total;
+			out += total;
+			p = end[3];
+		}
+	}
+	static std::size_t read(const char *&p, const char *limit, unsigned *out, std::size_t count) {
+		while (p != limit && static_cast<unsigned char>(*p) <= ' ') ++p;
+		while (count >= 8 && limit - p >= 80 && nine(p, out)) p += 80, out += 8, count -= 8;
+		while (count >= 16 && limit - p >= 32 && one(p, out)) p += 32, out += 16, count -= 16;
+		if (enough(count, limit - p)) {
+#if defined(__AVX512VBMI__) && defined(__AVX512VL__) && defined(__AVX512BW__) && defined(__BMI2__) && defined(__AVX512VBMI2__)
+			if (mixed(p, limit, count)) varied<true>(p, limit, out, count);
+			else
+#endif
+				varied<false>(p, limit, out, count);
+		}
+		return count;
+	}
+};
+#pragma GCC pop_options
+
+class ResidueInput {
+	friend struct U64Parser;
+	friend struct QueryParser;
+	std::optional<FastInput> fallback;
+	const char *p = "", *end = p;
+	void *mapping = MAP_FAILED;
+	std::size_t size = 0, discarded = 0;
+
+public:
+	explicit ResidueInput(FILE *file = stdin, std::size_t populate_limit = 1u << 24) {
+		struct stat st;
+		const auto offset = ftello(file);
+		const int fd = fileno(file);
+		if (__builtin_cpu_supports("avx2") && fd >= 0 && offset >= 0 && !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > offset) {
+			size = st.st_size;
+			const int flags = offset == 0 && size <= populate_limit ? MAP_PRIVATE | MAP_POPULATE : MAP_PRIVATE;
+			mapping = mmap(nullptr, size, PROT_READ, flags, fd, 0);
+			if (mapping != MAP_FAILED) {
+				p = static_cast<const char *>(mapping) + offset;
+				end = static_cast<const char *>(mapping) + size;
+				return;
+			}
+		}
+		fallback.emplace(file);
+	}
+	void discard_read_pages() {
+		if (mapping == MAP_FAILED) return;
+		long page = sysconf(_SC_PAGESIZE);
+		if (page <= 0) return;
+		auto *base = static_cast<char *>(mapping);
+		const auto done = std::size_t((p - base) / page * page);
+		if (done > discarded) {
+			if (!discarded) static_cast<void>(madvise(base, size, MADV_SEQUENTIAL));
+			static_cast<void>(madvise(base + discarded, done - discarded, MADV_DONTNEED));
+			discarded = done;
+		}
+	}
+	~ResidueInput() {
+		if (mapping != MAP_FAILED) munmap(mapping, size);
+	}
+	template<class T>
+	bool read(T &value) {
+		if (fallback) return fallback->read(value);
+		while (p != end && static_cast<unsigned char>(*p) <= ' ') ++p;
+		auto r = std::from_chars(p, end, value);
+		p = r.ptr;
+		return r.ec == std::errc{};
+	}
+	friend void read_unsigned(ResidueInput &input, std::span<unsigned> values) {
+		if (!input.fallback) {
+			const auto left = ResidueParser::read(input.p, input.end, values.data(), values.size());
+			values = values.last(left);
+			if (left < ResidueParser::min_count) {
+				for (auto &v : values) input.read(v);
+				return;
+			}
+			input.fallback.emplace(std::string_view(input.p, input.end - input.p));
+		}
+		::read_unsigned(*input.fallback, values);
+	}
+};
+#else
+using ResidueInput = FastInput;
+#endif
+}
+
+#line 5 "components/fast_io_queries.hpp"
+
+template<unsigned Min, unsigned Max, class Arity, class Emit>
+void read_unsigned_queries(FastInput &in, std::size_t count, Arity arity, Emit emit) {
+	static_assert(Min > 0 && Min <= Max);
+	if (count > std::numeric_limits<std::size_t>::max() / Min) throw std::length_error("input size");
+	std::uint32_t pending[Max]{};
+	unsigned used = 0;
+	while (count >= 256 && count * Min > used) {
+		read_unsigned_blocks(in, Min * count - used, [&](const std::uint32_t *p, std::size_t n) {
+			if (used) {
+				unsigned fields = arity(pending[0]);
+				while (n && used < fields) {
+					pending[used++] = *p++;
+					--n;
+				}
+				if (used < fields) return;
+				emit(pending);
+				used = 0;
+				--count;
+			}
+			while (n >= Max) {
+				unsigned fields = arity(*p);
+				emit(p);
+				p += fields;
+				n -= fields;
+				--count;
+			}
+			while (n && n >= arity(*p)) {
+				unsigned fields = arity(*p);
+				emit(p);
+				p += fields;
+				n -= fields;
+				--count;
+			}
+			while (n) { pending[used++] = *p++; --n; }
+		});
+	}
+	while (count--) {
+		if (!used) in.read(pending[used++]);
+		unsigned fields = arity(pending[0]);
+		while (used < fields) in.read(pending[used++]);
+		emit(pending);
+		used = 0;
+	}
+}
+
+#if CP_GCC_LINUX64 && defined(__AVX2__)
+namespace fast_io_detail {
+struct QueryParser {
+	struct alignas(32) Row { unsigned char index[32]; };
+	static inline constexpr auto rows = [] {
+		std::array<Row, 22 * 16> table{};
+		for (int n = 1; n <= 21; ++n) for (int m = 1; m <= 11; ++m) {
+			auto &row = table[16 * n + m].index;
+			for (auto &x : row) x = 128;
+			for (int j = 2; j < m; ++j) row[16 - m + j] = j;
+			int offset = m == 3 ? 4 : 5;
+			for (int j = m + 1; j < n; ++j) row[32 - n + j] = j - offset;
+		}
+		return table;
+	}();
+	template<class Arity, class Emit>
+	static void read(ResidueInput &in, std::size_t count, Arity arity, Emit emit) {
+		if (in.fallback) return read_unsigned_queries<1, 3>(*in.fallback, count, arity, emit);
+		unsigned record[3]{};
+		const char *p = in.p;
+		while (p != in.end && static_cast<unsigned char>(*p) <= ' ') ++p;
+		auto raw = in.end - p >= 32 ? _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p)) : _mm256_setzero_si256();
+		bool filled = false;
+		std::array<unsigned, 3> last{};
+		while (count && in.end - p >= 64) {
+			unsigned lines = _mm256_movemask_epi8(_mm256_cmpeq_epi8(raw, _mm256_set1_epi8('\n')));
+			unsigned spaces = _mm256_movemask_epi8(_mm256_cmpeq_epi8(raw, _mm256_set1_epi8(' ')));
+			unsigned n = std::countr_zero(lines), m = std::countr_zero(lines | (spaces & ~3u));
+			if (n > 21 || m > 11) [[unlikely]] break;
+			record[0] = p[0] - '0';
+			auto second = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + 5));
+			if (m == 3) [[unlikely]] second = _mm_loadu_si128(reinterpret_cast<const __m128i *>(p + 4));
+			auto row = _mm256_load_si256(reinterpret_cast<const __m256i *>(rows[n * 16 + m].index));
+			auto bytes = _mm256_inserti128_si256(raw, second, 1);
+			auto digits = _mm256_shuffle_epi8(_mm256_sub_epi8(bytes, _mm256_set1_epi8('0')), row);
+			auto groups = _mm256_madd_epi16(_mm256_maddubs_epi16(digits, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
+			auto packed = _mm_packus_epi32(_mm256_castsi256_si128(groups), _mm256_extracti128_si256(groups, 1));
+			auto halves = _mm_madd_epi16(packed, _mm_set1_epi32(0x00012710));
+			auto pair = _mm_add_epi32(_mm_mullo_epi32(halves, _mm_set1_epi32(100000000)), _mm_srli_epi64(halves, 32));
+			_mm_storel_epi64(reinterpret_cast<__m128i *>(record + 1), _mm_shuffle_epi32(pair, 0x88));
+			p += n + 1;
+			raw = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
+			if (filled) emit(last.data());
+			last = {record[0], record[1], record[2]};
+			filled = true;
+			--count;
+		}
+		if (filled) emit(last.data());
+		in.p = p;
+		while (count--) {
+			in.read(record[0]);
+			unsigned fields = arity(record[0]);
+			for (unsigned i = 1; i < fields; ++i) in.read(record[i]);
+			emit(record);
+		}
+	}
+};
+
+template<class Arity, class Emit>
+void read_short_queries(ResidueInput &in, std::size_t count, Arity arity, Emit emit) {
+	QueryParser::read(in, count, arity, emit);
+}
+}
+#else
+namespace fast_io_detail {
+template<class Arity, class Emit>
+void read_short_queries(ResidueInput &in, std::size_t count, Arity arity, Emit emit) {
+	for (std::uint32_t record[3]{}; count; --count) {
+		in.read(record[0]);
+		unsigned fields = arity(record[0]);
+		for (unsigned i = 1; i < fields; ++i) in.read(record[i]);
+		emit(record);
+	}
+}
+}
+#endif
+
+#line 4 "test/lazy_reversible_treap_deque_composite.test.cpp"
+
+struct Function {
+	std::uint64_t value;
+	Function(unsigned a = 1, unsigned b = 0) : value(std::uint64_t(b) << 32 | a) {}
+	unsigned a() const { return unsigned(value); }
+	unsigned b() const { return value >> 32; }
+	unsigned operator()(unsigned x) const { return (std::uint64_t(a()) * x + b()) % 998244353; }
+};
+Function compose(Function f, Function g) { return {unsigned(std::uint64_t(f.a()) * g.a() % 998244353), g(f.b())}; }
+Function identity() { return {}; }
+Function mapping(int, Function f, int) { return f; }
+int composition(int, int) { return 0; }
+int id() { return 0; }
+
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("O3")
+#endif
+int main() {
+	using Tree = LazyReversibleTreap<Function, compose, identity, int, mapping, composition, id>;
+	fast_io_detail::ResidueInput input;
+	FastOutput output;
+	int q = 0;
+	input.read(q);
+	std::array<unsigned, 2048> answer;
+	unsigned n = 0;
+	auto flush = [&] {
+		write_unsigned_records<1>(output, n, [&](unsigned i) { return std::array{answer[i]}; });
+		n = 0;
+	};
+	alignas(64) Tree tree;
+	tree.reserve(q);
+	auto fields = [](unsigned t) { return t < 2 ? 3u : 1u + (t == 4); };
+	fast_io_detail::read_short_queries(input, q, fields, [&](const unsigned *p) __attribute__((always_inline)) {
+		if (p[0] < 2) tree.push(Tree::End(p[0]), {p[1], p[2]});
+		else if (p[0] < 4) tree.pop(Tree::End(p[0] - 2));
+		else {
+			answer[n++] = tree.eval(p[1]);
+			if (n == answer.size()) flush();
+		}
+	});
+	flush();
+}

@@ -180,6 +180,7 @@
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
 | `data_structure/lazy_reversible_treap.hpp` | 遅延伝搬・反転可能な乱択平衡二分木 | [使い方](docs/lazy_reversible_treap.md) |
+| `data_structure/affine_sum_treap.hpp` | 挿入・削除・反転・区間アフィン変換・区間和 | [使い方](docs/affine_sum_treap.md) |
 | `data_structure/lazy_reversible_sequence.hpp` | 遅延伝搬・反転可能なブロック列 | [使い方](docs/lazy_reversible_sequence.md) |
 | `data_structure/dynamic_lis.hpp` | 動的最長増加部分列（応用） | [使い方](docs/dynamic_lis.md) |
 
@@ -609,6 +610,8 @@
 | `components/xor_select.hpp` | 64 bit 内の XOR 順位選択 | [使い方](docs/xor_select.md) |
 | `components/range_add_min_node.hpp` | 区間加算・最小値のノード演算 | [使い方](docs/range_add_min_node.md) |
 | `components/range_affine.hpp` | 区間アフィン変換の共通部品 | [使い方](docs/range_affine.md) |
+| `components/block_treap.hpp` | 反転可能な Treap の分割・結合 | [使い方](docs/block_treap.md) |
+| `components/affine_treap_block.hpp` | 区間アフィン変換と区間和を扱う Treap の葉 | [使い方](docs/affine_treap_block.md) |
 | `components/range_affine_sum_simd.hpp` | 区間アフィン変換・区間和の共通実装 | [使い方](docs/range_affine_sum_simd.md) |
 | `components/range_affine_point_simd.hpp` | 区間アフィン変換・一点取得の共通実装 | [使い方](docs/range_affine_point_simd.md) |
 | `components/predecessor_set.hpp` | Predecessor Set（64 分木） | [使い方](docs/predecessor_set.md) |
@@ -833,6 +836,7 @@
 | `components/fast_io_u64.hpp` | 符号なし 64 bit 整数列の一括入出力 | [使い方](docs/fast_io_u64.md) |
 | `components/fast_io_residues.hpp` | 剰余列の一括出力 | [使い方](docs/fast_io_residues.md) |
 | `components/fast_io_bulk.hpp` | 整数の一括入出力 | [使い方](docs/fast_io_bulk.md) |
+| `components/fast_io_queries.hpp` | 引数の個数が異なるクエリの一括入力 | [使い方](docs/fast_io_queries.md) |
 | `components/fast_io_output.hpp` | 非負整数の一括出力 | [使い方](docs/fast_io_output.md) |
 | `components/fast_io_output_values.hpp` | 非負整数列の一括出力 | [使い方](docs/fast_io_output_values.md) |
 | `components/default_init_allocator.hpp` | Default Init Allocator | [使い方](docs/default_init_allocator.md) |

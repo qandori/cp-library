@@ -33,6 +33,7 @@ counting_squarefrees.cpp	test/counting_squarefrees.test.cpp
 cycle_detection.cpp	test/cycle_detection.test.cpp
 cycle_detection_undirected.cpp	test/cycle_detection_undirected.test.cpp
 deque.cpp	test/deque.test.cpp
+deque_operate_all_composite.cpp	test/lazy_reversible_treap_deque_composite.test.cpp
 dirichlet_convolution_and_prefix_sums.cpp	test/dirichlet_convolution_and_prefix_sums.test.cpp
 dirichlet_inverse_and_prefix_sums.cpp	test/dirichlet_inverse_and_prefix_sums.test.cpp
 discrete_logarithm_fixed_mod.cpp	test/mod_pow_log.test.cpp
@@ -144,7 +145,7 @@ range_affine_range_sum.cpp	test/range_affine_range_sum.test.cpp
 range_affine_range_sum_large_array.cpp	test/compressed_lazy_segtree_large.test.cpp
 range_chmin_chmax_add_range_sum.cpp	test/range_chmin_chmax_add_sum.test.cpp
 range_kth_smallest.cpp	test/offline_range_kth_smallest.test.cpp
-range_reverse_range_sum.cpp	test/lazy_reversible_sequence_reverse.test.cpp
+range_reverse_range_sum.cpp	test/lazy_reversible_treap_reverse.test.cpp
 rational_approximation.cpp	test/fraction.test.cpp
 rectangle_sum.cpp	test/offline_rectangle_sum.test.cpp
 rooted_tree_isomorphism_classification.cpp	test/rooted_tree_hash.test.cpp

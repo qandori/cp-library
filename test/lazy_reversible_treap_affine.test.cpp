@@ -1,15 +1,8 @@
 #define PROBLEM "https://judge.yosupo.jp/problem/dynamic_sequence_range_affine_range_sum"
-#include "../data_structure/lazy_reversible_treap.hpp"
-#include "../components/fast_io.hpp"
+#include "../data_structure/affine_sum_treap.hpp"
+#include "../components/fast_io_queries.hpp"
 #include "../math/mint.hpp"
 #include <vector>
-
-struct F { mint a, b; };
-mint op(mint a, mint b) { return a + b; }
-mint e() { return 0; }
-mint mapping(F f, mint s, int n) { return f.a * s + f.b * n; }
-F composition(F f, F g) { return {f.a * g.a, f.a * g.b + f.b}; }
-F id() { return {1, 0}; }
 
 int main() {
 	FastInput input;
@@ -17,20 +10,19 @@ int main() {
 	int n = 0, q = 0;
 	input.read(n); input.read(q);
 	std::vector<mint> a(n);
-	for (auto &x : a) { unsigned value = 0; input.read(value); x = mint::raw(value); }
-	LazyReversibleTreap<mint, op, e, F, mapping, composition, id, true> tree(a);
+	std::size_t position = 0;
+	read_unsigned_records<1>(input, n, [&](std::uint32_t value) { a[position++] = mint::raw(value); });
+	AffineSumTreap<> tree;
 	tree.reserve(n + q);
-	while (q--) {
-		int type = 0, l = 0;
-		input.read(type); input.read(l);
-		if (type == 0) { unsigned x = 0; input.read(x); tree.insert(l, mint::raw(x)); }
-		else if (type == 1) tree.erase(l);
-		else {
-			int r = 0;
-			input.read(r);
-			if (type == 2) tree.reverse(l, r);
-			else if (type == 3) { unsigned b = 0, c = 0; input.read(b); input.read(c); tree.apply(l, r, {mint::raw(b), mint::raw(c)}); }
-			else { output.write(tree.prod(l, r).val()); output.write('\n'); }
-		}
-	}
+	tree.assign(a);
+	read_unsigned_queries<2, 5>(input, q, [](unsigned type) {
+		constexpr unsigned arity[]{3, 2, 3, 5, 3};
+		return arity[type];
+	}, [&](const std::uint32_t *p) {
+		if (!p[0]) tree.insert(p[1], mint::raw(p[2]));
+		else if (p[0] == 1) tree.erase(p[1]);
+		else if (p[0] == 2) tree.reverse(p[1], p[2]);
+		else if (p[0] == 3) tree.apply(p[1], p[2], {mint::raw(p[3]), mint::raw(p[4])});
+		else output.println(tree.prod(p[1], p[2]).val());
+	});
 }

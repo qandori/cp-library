@@ -101,6 +101,7 @@ class SimdTree {
 		return plus(reduce(std::uint64_t(a) * sum), reduce(std::uint64_t(b) * length));
 	}
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+public:
 	using Vec = __m256i;
 	struct Factor { Vec multiplier, inverse_product; };
 	[[gnu::target("avx2"), gnu::always_inline]] static inline Factor factor(unsigned a) {
@@ -117,6 +118,7 @@ class SimdTree {
 		Vec sum = _mm256_add_epi32(a, b);
 		return _mm256_min_epu32(sum, _mm256_sub_epi32(sum, _mm256_set1_epi32(int(2 * Mod))));
 	}
+private:
 	[[gnu::target("avx2"), gnu::always_inline]] static inline Vec selection(int first, int last) {
 		Vec index = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7);
 		return _mm256_and_si256(_mm256_cmpgt_epi32(index, _mm256_set1_epi32(first - 1)),
@@ -269,7 +271,28 @@ class SimdTree {
 		if (first < last) sum = plus(sum, fold(node.sums.data(), first, last));
 		return sum;
 	}
+	void extract(unsigned depth, std::size_t block, unsigned *output, unsigned n, unsigned a, unsigned b) const {
+		if (!depth) {
+			for (unsigned i = 0; i < n; ++i) output[i] = plus(reduce(std::uint64_t(a) * leaves[block].sums[i]), b);
+			return;
+		}
+		auto &node = branches[offsets[depth] + block];
+		unsigned length = unsigned(1) << (4 * depth);
+		for (unsigned i = 0; n; ++i) {
+			unsigned scale = a, shift = b;
+			if (!(node.multiplier[i] & clean)) {
+				scale = reduce(std::uint64_t(a) * node.multiplier[i]);
+				shift = plus(reduce(std::uint64_t(a) * node.translation[i]), b);
+			}
+			unsigned take = std::min(n, length);
+			extract(depth - 1, block * 16 + i, output, take, scale, shift);
+			n -= take;
+			output += take;
+		}
+	}
 public:
+	void copy_to(unsigned *output, unsigned n) const { extract(level, 0, output, n, one, 0); }
+	std::size_t bytes() const { return leaves.capacity() * sizeof(Leaf) + branches.capacity() * sizeof(Branch); }
 #if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
 	[[gnu::target("avx2")]]
 #endif

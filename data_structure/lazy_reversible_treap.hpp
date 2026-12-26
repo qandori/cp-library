@@ -1,7 +1,7 @@
 #ifndef LAZY_REVERSIBLE_TREAP_HPP
 #define LAZY_REVERSIBLE_TREAP_HPP
 
-#include "../components/splitmix64.hpp"
+#include "../components/block_treap.hpp"
 #include <algorithm>
 #include "../components/assert.hpp"
 #include <cstddef>
@@ -16,7 +16,7 @@
 #pragma GCC optimize("O3")
 #endif
 
-template <class S, auto op, auto e, class F, auto mapping, auto composition, auto id, bool commutative = false>
+template <class S, auto op, auto e, class F, auto mapping, auto composition, auto id, bool commutative>
 class LazyReversibleTreap {
 	struct Empty {};
 	using Back = std::conditional_t<commutative, Empty, S>;
@@ -244,6 +244,9 @@ class LazyReversibleTreap {
   public:
 	using value_type = S;
 	using action_type = F;
+	enum class End { front, back };
+	void push(End where, S value) { insert(where == End::front ? 0 : size(), std::move(value)); }
+	S pop(End where) { return erase(where == End::front ? 0 : size() - 1); }
 	explicit LazyReversibleTreap(std::uint64_t seed = 0) : rng(seed) { t.emplace_back(e(), 0); t[0].count = 0; }
 	explicit LazyReversibleTreap(const std::vector<S> &values, std::uint64_t seed = 0) : LazyReversibleTreap(seed) { assign(values); }
 	LazyReversibleTreap(const LazyReversibleTreap &) = default;
@@ -297,6 +300,8 @@ class LazyReversibleTreap {
 	void set(int p, S value) { bounds(p, p + 1); set_node(root, p, std::move(value)); }
 	S prod(int l, int r) { bounds(l, r); return l == r ? e() : lazy_applied ? fold_lazy(root, l, r) : fold(root, l, r); }
 	S all_prod() const { return t[root].product; }
+	template<class X>
+	[[gnu::always_inline]] X eval(X x) const requires std::is_invocable_r_v<X, const S &, X &> { return all_prod()(x); }
 	void apply(int p, const F &f) { apply(p, p + 1, f); }
 	void apply(int l, int r, const F &f) { bounds(l, r); if (l != r) { lazy_applied = true; apply_node(root, l, r, f); } }
 	void reverse(int l, int r) { bounds(l, r); if (r - l > 1) root = reverse_node(root, l, r); }

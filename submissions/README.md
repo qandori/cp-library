@@ -1,6 +1,6 @@
 # Library Checker 提出用コード
 
-197 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
+198 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
 
 同じ問題に複数の検証実装がある場合は、代表実装を 1 つ掲載しています。
 
@@ -229,6 +229,7 @@ Prefix Sum of Binomial Coefficient は 2026-10-25 に追加しました。この
 | [Determinant of Sparse Matrix](https://judge.yosupo.jp/problem/sparse_matrix_det) | [sparse_matrix_det.cpp](https://github.com/qandori/cp-library/blob/main/submissions/sparse_matrix_det.cpp) | [sparse_matrix_det.test.cpp](../test/sparse_matrix_det.test.cpp) | — | — |
 | [Stirling Number of the First Kind (Small p, Large n)](https://judge.yosupo.jp/problem/stirling_number_of_the_first_kind_small_p_large_n) | [stirling_number_of_the_first_kind_small_p_large_n.cpp](https://github.com/qandori/cp-library/blob/main/submissions/stirling_number_of_the_first_kind_small_p_large_n.cpp) | [stirling_number_of_the_first_kind_small_p_large_n.test.cpp](../test/stirling_number_of_the_first_kind_small_p_large_n.test.cpp) | — | — |
 | [Stirling Number of the Second Kind (Small p, Large n)](https://judge.yosupo.jp/problem/stirling_number_of_the_second_kind_small_p_large_n) | [stirling_number_of_the_second_kind_small_p_large_n.cpp](https://github.com/qandori/cp-library/blob/main/submissions/stirling_number_of_the_second_kind_small_p_large_n.cpp) | [stirling_number_of_the_second_kind_small_p_large_n.test.cpp](../test/stirling_number_of_the_second_kind_small_p_large_n.test.cpp) | — | — |
+| [Factorial](https://judge.yosupo.jp/problem/factorial) | [factorial.cpp](https://github.com/qandori/cp-library/blob/main/submissions/factorial.cpp) | [factorial_mod.test.cpp](../test/factorial_mod.test.cpp) | — | — |
 
 ## AtCoder の解説
 

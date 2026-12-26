@@ -24,6 +24,12 @@ int main() {
 	for (unsigned block : {1U, 2U, 70U, 7616U, 15231U}) {
 		unsigned anchor = block * 65536;
 		mint value = factorial_mod_detail::table[block];
+		mint left = value, right = value;
+		for (unsigned d = 1; d <= 257; ++d) {
+			left /= mint(anchor - d + 1), right *= mint(anchor + d);
+			assert(factorial_mod(anchor - d) == left);
+			assert(factorial_mod(anchor + d) == right);
+		}
 		assert(factorial_mod(anchor) == value);
 		assert(factorial_mod(anchor + 1) == value * mint(anchor + 1));
 		assert(factorial_mod(anchor - 1) * mint(anchor) == value);

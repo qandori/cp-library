@@ -58,6 +58,7 @@ eulerian_trail_undirected.cpp	test/eulerian_trail_undirected.test.cpp
 exp_of_formal_power_series.cpp	test/fps_exp.test.cpp
 exp_of_formal_power_series_sparse.cpp	test/fps_exp_sparse.test.cpp
 exp_of_set_power_series.cpp	test/exp_of_set_power_series.test.cpp
+factorial.cpp	test/factorial_mod.test.cpp
 factorization_of_polynomials.cpp	test/factorization_of_polynomials.test.cpp
 factorize.cpp	test/factorize.test.cpp
 find_linear_recurrence.cpp	test/berlekamp_massey.test.cpp

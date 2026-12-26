@@ -50,7 +50,62 @@ void check(int n, const std::vector<std::pair<int, int>> &edges) {
 	}
 }
 
+void check_large(int n, const std::vector<std::pair<int, int>> &edges) {
+	SCCGraph graph(n);
+	graph.reserve(edges.size());
+	for (auto [from, to] : edges) graph.add_edge(from, to);
+	auto [count, id] = scc_detail::ids(n, edges);
+	auto parts = graph.decomposition();
+	assert(parts.size() == count && parts.vertices.size() == std::size_t(n));
+	std::vector<bool> seen(count);
+	for (int c = 0; c < count; ++c) {
+		auto group = parts[c];
+		assert(!group.empty() && std::is_sorted(group.begin(), group.end()));
+		int expected = id[group.front()];
+		assert(!seen[expected]);
+		seen[expected] = true;
+		for (int v : group) assert(id[v] == expected && parts.id[v] == c);
+	}
+	for (auto [u, v] : edges) assert(parts.id[u] <= parts.id[v]);
+	assert(graph.scc_ids().second == parts.id);
+}
+
+void large_graphs() {
+	constexpr int n = 16397;
+	std::mt19937 random(1327);
+	std::vector<std::pair<int, int>> edges;
+	for (int m : {n / 2, n, n + n / 4, 4 * n - 1, 4 * n}) {
+		while (int(edges.size()) < m) edges.emplace_back(random() % n, random() % n);
+		check_large(n, edges);
+	}
+	edges.clear();
+	for (int i = 0; i < n; ++i) edges.emplace_back(i, (i + 1) % n);
+	check_large(n, edges);
+	edges[2].second = 0;
+	edges.back().second = 3;
+	check_large(n, edges);
+	edges.clear();
+	for (int i = 1; i < n; ++i) edges.emplace_back(0, i);
+	for (int j = 1; j <= 255; ++j) {
+		edges.emplace_back(j, 0);
+		if (j == 1 || j == 127 || j == 128 || j == 255) check_large(n, edges);
+	}
+	edges.clear();
+	for (int v = 0; v < n; v += 8) {
+		edges.emplace_back(v, v);
+		if (v + 4 >= n) break;
+		edges.emplace_back(v, v + 1);
+		edges.emplace_back(v, v + 1);
+		edges.emplace_back(v + 1, v + 2);
+		edges.emplace_back(v + 2, v + 1);
+		edges.emplace_back(v + 2, v + 3);
+		edges.emplace_back(v + 3, v + 4);
+	}
+	check_large(n, edges);
+}
+
 int main() {
+	large_graphs();
 	check(0, {});
 	for (unsigned mask = 0; mask < 512; ++mask) {
 		std::vector<std::pair<int, int>> edges;

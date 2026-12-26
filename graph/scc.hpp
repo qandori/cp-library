@@ -1,7 +1,7 @@
 #ifndef SCC_HPP
 #define SCC_HPP
 
-#include "../components/scc_core.hpp"
+#include "../components/scc_packed.hpp"
 
 class SCCGraph {
 	int n_;
@@ -37,7 +37,13 @@ class SCCGraph {
 		assert(edges_.size() < std::size_t(std::numeric_limits<int>::max()));
 		edges_.emplace_back(from, to);
 	}
-	std::pair<int, std::vector<int>> scc_ids() const { return scc_detail::ids(n_, edges_); }
+	std::pair<int, std::vector<int>> scc_ids() const {
+#if CP_GCC_LINUX64
+		if (scc_detail::packed::suitable(n_, edges_))
+			return scc_detail::packed::solve(n_, edges_);
+#endif
+		return scc_detail::ids(n_, edges_);
+	}
 	Condensation scc_dag() const {
 		auto [count, id] = scc_ids();
 		Condensation result{std::vector<std::vector<int>>(count), std::move(id)};

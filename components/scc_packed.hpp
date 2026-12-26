@@ -1,0 +1,451 @@
+#ifndef CP_COMPONENTS_SCC_PACKED_HPP
+#define CP_COMPONENTS_SCC_PACKED_HPP
+#include "scc_core.hpp"
+#include "compiler_features.hpp"
+#if CP_GCC_LINUX64
+#include <array>
+#include <bit>
+#include <cstdint>
+#include <cstring>
+#include <immintrin.h>
+#include <new>
+#include <sys/mman.h>
+namespace scc_detail::packed {
+using U = unsigned;
+using L = std::uint64_t;
+using B = unsigned char;
+constexpr U base = 1U << 19, flag = base * 2, mask = base - 1;
+inline bool supported(std::size_t n, std::size_t m) {
+	return n > 0 && n <= base && m > 0 && m <= 4 * base && __builtin_cpu_supports("avx2") &&
+	       __builtin_cpu_supports("popcnt");
+}
+inline bool suitable(std::size_t n, std::span<const std::pair<int, int>> edges) {
+	if (n < (1 << 14) || edges.size() < n / 16 || !supported(n, edges.size())) return false;
+	if (edges.size() > n + n / 2 && edges.size() < 4 * n) return false;
+	unsigned directions = 0;
+	unsigned different = 0;
+	for (unsigned i = 0; i < 64; ++i) {
+		auto [u, v] = edges[(edges.size() - 1) * i / 63];
+		directions |= (u < v) | ((u > v) << 1);
+		different += v != edges.front().second;
+		if (directions == 3 && different >= 4) return true;
+	}
+	return false;
+}
+struct Storage {
+	static constexpr std::size_t page = 1U << 21;
+	std::size_t bytes;
+	void *region = MAP_FAILED;
+	std::byte *begin, *next;
+	explicit Storage(std::size_t required) : bytes(required) {
+		if (bytes >= page) {
+			bytes = (bytes + page - 1) / page * page;
+			region = mmap(nullptr, bytes + page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+		}
+		if (region == MAP_FAILED) {
+			begin = new (std::align_val_t(64)) std::byte[bytes];
+			std::memset(begin, 0, bytes);
+		} else {
+			auto p = (reinterpret_cast<std::uintptr_t>(region) + page - 1) & ~(page - 1);
+			begin = ::new (reinterpret_cast<void *>(p)) std::byte[bytes];
+#ifdef MADV_HUGEPAGE
+			madvise(begin, bytes, MADV_HUGEPAGE);
+#endif
+		}
+		next = begin;
+	}
+	Storage(const Storage &) = delete;
+	Storage &operator=(const Storage &) = delete;
+	~Storage() {
+		if (region == MAP_FAILED) ::operator delete[](begin, std::align_val_t(64));
+		else munmap(region, bytes + page);
+	}
+	void populate() {
+#ifdef MADV_POPULATE_WRITE
+		if (region != MAP_FAILED) madvise(begin, next - begin, MADV_POPULATE_WRITE);
+#endif
+	}
+	template <class T> T *take(std::size_t n) {
+		auto *p = next;
+		next += (sizeof(T) * n + 63) & ~std::size_t(63);
+		assert(next - begin <= std::ptrdiff_t(bytes));
+		return ::new (p) T[n];
+	}
+};
+struct Blocks {
+	U *prefix = nullptr, *suffix = nullptr;
+	U before = 0, after = 0;
+	std::vector<U> middle, offset;
+	bool single = false;
+	U size() const { return single ? 1 : before + after + (offset.empty() ? 0 : U(offset.size() - 1)); }
+	template <class Label>
+	void assign(U r, const std::vector<std::pair<int, int>> &edges, Label label, bool reverse) {
+		auto [count, id] = scc_detail::ids(r, edges);
+		offset.resize(count + 1);
+		middle.resize(r);
+		if (reverse)
+			for (auto &v : id) v = count - 1 - v;
+		for (int v : id) offset[v]++;
+		for (int i = 1; i <= count; i++) offset[i] += offset[i - 1];
+		for (U i = r; i--;) middle[--offset[id[i]]] = label(i);
+	}
+	std::pair<int, std::vector<int>> ids(std::size_t n) const {
+		std::vector<int> id(n);
+		if (single) return {1, std::move(id)};
+		U count = 0;
+		for (U i = 0; i < before; i++) id[prefix[i]] = count++;
+		for (U i = 1; i < offset.size(); i++, count++) {
+			for (U j = offset[i - 1]; j < offset[i]; j++) id[middle[j]] = count;
+		}
+		for (U i = 0; i < after; i++) id[suffix[i]] = count++;
+		return {count, std::move(id)};
+	}
+};
+#pragma GCC push_options
+_Pragma("GCC target(\"avx2,popcnt\")")
+#pragma GCC optimize("O3")
+struct Graph {
+	static constexpr U block = 32;
+	U n, m;
+	Storage storage;
+	L *record;
+	B *degree;
+	std::byte *extra;
+	U spill = 0;
+	Graph(U n, U m)
+	    : n(n), m(m), storage(std::size_t(n) * 32 + std::size_t(m) * 12 + 4096), record(storage.take<L>(n + 64)),
+	      degree(storage.take<B>(n + 64)), extra(storage.next) {
+		storage.populate();
+	}
+	bool dense() const { return m >= 4 * n; }
+	U *dense_edges() { return storage.take<U>(2 * m); }
+	static L load_edge(const std::byte *extra, U index) {
+		L x;
+		std::memcpy(&x, extra + 8 * index, 8);
+		return x;
+	}
+	static void append(L *record, B *degree, std::byte *extra, U &spill, U u, U v) {
+		++degree[v];
+		L x = record[u], y = (x << 20) | ((u ^ v) | base);
+		if (x >> 40) [[unlikely]] {
+			L rest = x >> 20;
+			std::memcpy(extra + 8 * ++spill, &rest, 8);
+			y = (y & ((L(1) << 40) - 1)) | (L(flag + spill) << 40);
+		}
+		record[u] = y;
+	}
+	void add_edge(U u, U v) { append(record, degree, extra, spill, u, v); }
+	[[gnu::noinline]] void link(const U *buf, const U *next) {
+		auto *__restrict a = record;
+		auto *__restrict d = degree;
+		auto *__restrict ext = extra;
+		U used = spill;
+		for (U i = 0; i < block * 2; i += 8) {
+			for (U j = 0; j < 8; j += 2) __builtin_prefetch(a + next[i + j], 1);
+			append(a, d, ext, used, buf[i], buf[i + 1]);
+			append(a, d, ext, used, buf[i + 2], buf[i + 3]);
+			append(a, d, ext, used, buf[i + 4], buf[i + 5]);
+			append(a, d, ext, used, buf[i + 6], buf[i + 7]);
+		}
+		spill = used;
+	}
+	template <class F> inline void each(U u, L x, F f) {
+		auto *ext = extra;
+		f((x & mask) ^ u);
+		if (x & (L(flag - 1) << 20)) f((x >> 20 & mask) ^ u);
+		auto h = x >> 40;
+		while (h >= flag) {
+			auto k = load_edge(ext, h - flag);
+			f((k & mask) ^ u);
+			h = k >> 20;
+		}
+		if (h) f((h & mask) ^ u);
+	}
+	[[gnu::noinline]] U peel(U *q, U t) {
+		auto *__restrict a = record;
+		auto *__restrict d = degree;
+		auto *__restrict ext = extra;
+		L tail = t;
+		U more[512];
+		auto visit = [&](U v) {
+			q[tail] = v;
+			asm("subb $1,%1\n\tadcq $0,%0" : "+r"(tail), "+m"(d[v])::"cc");
+		};
+		for (U j = 0; j < tail;) {
+			U end = std::min<L>(j + 512, tail);
+			U cnt = 0;
+			for (; j < end; j++) {
+				if (j + 32 < tail) __builtin_prefetch(a + q[j + 32]);
+				U u = q[j];
+				L x = a[u];
+				visit((x & mask) ^ u);
+				visit(((x >> 20) & mask) ^ u);
+				auto h = x >> 40;
+				more[cnt] = u;
+				cnt += h != 0;
+			}
+			for (U i = 0; i < cnt; i++) {
+				U u = more[i];
+				L h = a[u] >> 40;
+				while (h >= flag) [[unlikely]] {
+					auto k = load_edge(ext, h - flag);
+					visit((k & mask) ^ u);
+					h = k >> 20;
+				}
+				visit((h & mask) ^ u);
+			}
+		}
+		return tail;
+	}
+	static constexpr auto indices = [] {
+		std::array<L, 256> v{};
+		for (U i = 0; i < 256; i++)
+			for (U j = i, k = 0; j; j &= j - 1, k += 8) v[i] |= L(std::countr_zero(j)) << k;
+		return v;
+	}();
+	static inline U *emit(U *ptr, U code, U x) {
+		for (int j = 0; j < 32; j += 8) {
+			auto w = (code >> j) & 255;
+			auto ids = _mm256_cvtepu8_epi32(_mm_cvtsi64_si128(indices[w]));
+			_mm256_storeu_si256((__m256i *)ptr, _mm256_add_epi32(ids, _mm256_set1_epi32(x + j)));
+			ptr += std::popcount(w);
+		}
+		return ptr;
+	}
+	[[gnu::noinline]] bool scan(Blocks &out, U *sinks) {
+		auto *a = record;
+		auto *d = degree;
+		__m256i total = _mm256_setzero_si256();
+		U *que = out.prefix;
+		U ns = 0;
+		for (U j = 0; j < n; j += 32) {
+			auto z = _mm256_load_si256((__m256i *)(d + j));
+			auto t = _mm256_and_si256(z, _mm256_set1_epi8(127));
+			auto empty = [&](int i) {
+				return _mm256_cmpeq_epi64(_mm256_load_si256((__m256i *)(a + j + i)), _mm256_setzero_si256());
+			};
+			auto two = [&](int i) { return _mm256_packs_epi32(empty(i), empty(i + 4)); };
+			auto four = [&](int i) { return _mm256_packs_epi32(two(i), two(i + 8)); };
+			auto z1 = _mm256_packs_epi16(four(0), four(16));
+			auto other = _mm256_permute2x128_si256(z1, z1, 1);
+			auto x1 = _mm256_unpacklo_epi16(z1, other);
+			auto x2 = _mm256_unpackhi_epi16(z1, other);
+			auto is_empty = _mm256_permute2x128_si256(x1, x2, 0x20);
+			z = _mm256_or_si256(z, _mm256_andnot_si256(is_empty, _mm256_set1_epi8(-128)));
+			total = _mm256_add_epi64(total, _mm256_sad_epu8(t, _mm256_setzero_si256()));
+			U alive = _mm256_movemask_epi8(z);
+			auto u = _mm256_add_epi8(z, _mm256_set1_epi8(127));
+			_mm256_store_si256((__m256i *)(d + j), u);
+			U src = alive & _mm256_movemask_epi8(_mm256_cmpeq_epi8(t, _mm256_setzero_si256()));
+			U neg = ~alive;
+			if (j + 32 > n) neg &= (1u << (n - j)) - 1;
+			que = emit(que, src, j);
+			*sinks++ = neg;
+			ns += std::popcount(neg);
+		}
+		out.before = que - out.prefix;
+		out.after = ns;
+		return total[0] + total[1] + total[2] + total[3] == m;
+	}
+
+	[[gnu::noinline]] Blocks restore() {
+		std::vector<std::pair<int, int>> edges;
+		edges.reserve(m);
+		for (U i = 0; i < n; i++)
+			if (record[i]) each(i, record[i], [&](U v) { edges.emplace_back(i, v); });
+		Blocks out;
+		out.assign(n, edges, [](U v) { return v; }, false);
+		return out;
+	}
+	[[gnu::noinline]] void trim(Blocks &out) {
+		auto r = n - out.after - out.before;
+		U rows = 0;
+		auto *a = record;
+		auto *d = degree;
+		auto *ext = extra;
+		U *label = out.prefix + out.before;
+		for (U j = 0; j < n; j += 32) {
+			auto z = _mm256_load_si256((__m256i *)(d + j));
+			U u = ~U(_mm256_movemask_epi8(_mm256_add_epi8(z, _mm256_set1_epi8(1))));
+			u &= ~U(_mm256_movemask_epi8(z));
+			while (u) {
+				U v = j + std::countr_zero(u);
+				u &= u - 1;
+				label[rows++] = v;
+			}
+		}
+		assert(r == rows);
+		auto rec = storage.take<L>(r);
+		U *deg = storage.take<U>(2 * r + 2 + m), *off = deg + r, *adj = off + r + 1;
+		U total = 0;
+		for (U i = r; i < r + 12; i++) label[i] = 0;
+		for (U i = 0; i < r; i++) {
+			__builtin_prefetch(a + label[i + 12], 1);
+			U v = label[i];
+			rec[i] = a[v];
+			off[i] = total + 1;
+			a[v] = total += d[v] + 1;
+		}
+		off[r] = total + 1;
+		U len = 0;
+		for (U i = 0; i < r; i++) {
+			U u = label[i];
+			L x = rec[i];
+			U count = 0;
+			auto push = [&](U v, bool real) {
+				U pos = U(a[v]);
+				bool use = pos && real;
+				adj[real ? pos : 0] = i;
+				count += use;
+				a[v] = pos - use;
+			};
+			push((x & mask) ^ u, true);
+			push(((x >> 20) & mask) ^ u, ((x >> 20) & base) != 0);
+			auto h = x >> 40;
+			while (h >= flag) {
+				auto k = load_edge(ext, h - flag);
+				push((k & mask) ^ u, true);
+				h = k >> 20;
+			}
+			if (h) push((h & mask) ^ u, true);
+			deg[i] = count;
+		}
+		auto list = ::new (static_cast<void *>(rec)) U[2 * r];
+		for (U i = 0; i < r; i++) {
+			list[len] = i;
+			len += deg[i] == 0;
+		}
+		for (U i = 0; i < len; i++) {
+			U v = list[i];
+			for (U j = off[v]; j < off[v + 1]; j++) {
+				U u = adj[j];
+				list[len] = u;
+				len += --deg[u] == 0;
+			}
+		}
+		out.suffix = (::new (static_cast<void *>(a)) U[2 * n + 128]) + n - len;
+		out.after += len;
+		for (U i = 0; i < len; i++) out.suffix[len - 1 - i] = label[list[i]];
+		if (len == r) return;
+		std::vector<std::pair<int, int>> edges;
+		U live = 0;
+		auto number = list + r;
+		for (U i = 0; i < r; i++)
+			if (deg[i]) {
+				list[live] = i;
+				number[i] = live++;
+			}
+		edges.reserve(2 * live);
+		for (U i = 0; i < live; i++) {
+			U v = list[i];
+			for (U j = off[v]; j < off[v + 1]; j++) edges.emplace_back(i, number[adj[j]]);
+		}
+
+		out.assign(live, edges, [&](U i) { return label[list[i]]; }, true);
+	}
+	[[gnu::noinline]] bool cycle() {
+		auto *a = record;
+		constexpr U cut = 256;
+		if (n < cut) return false;
+		U cursor[cut], edge[cut], seen = 0;
+		for (U j = 0; j < cut; j++) cursor[j] = j | (j << 20);
+		U left = cut;
+		while (left) {
+			seen += left;
+			for (U j = 0; j < left;) {
+				U r = cursor[j], u = r & mask;
+				U v = (a[u] & mask) ^ u;
+				if (v < cut) [[unlikely]] {
+					edge[r >> 20] = v;
+					cursor[j] = cursor[--left];
+				} else cursor[j++] = r ^ U(a[u] & mask);
+			}
+		}
+		if (seen != n) return false;
+		U r = 0, i = 0;
+		do {
+			i = edge[i];
+			r++;
+		} while (i != 0);
+		return r == cut;
+	}
+
+	[[gnu::noinline]] Blocks contract(const U *list) {
+		U len = m * 2;
+		B *d = degree;
+		Blocks out;
+		d[list[0]] = 3;
+		for (U k = 0; k < 3; k++) {
+			for (U i = 0; i < len; i += 2) {
+				U u = list[i], v = list[i + 1];
+				B f = d[u], b = d[v];
+				d[u] = f | (b & 2);
+				d[v] = b | (f & 1);
+			}
+		}
+
+		U other = 1;
+		auto *id = storage.take<U>(n);
+		for (U j = 0; j < n; j++) {
+			id[j] = d[j] == 3 ? 0 : other;
+			other += d[j] != 3;
+		}
+		std::vector<std::pair<int, int>> edges;
+		edges.reserve(other * 8);
+		for (U i = 0; i < len; i += 2) {
+			U u = id[list[i]], v = id[list[i + 1]];
+			if (u != v) [[unlikely]] edges.emplace_back(u, v);
+		}
+		auto [count, group] = scc_detail::ids(other, edges);
+		out.offset.resize(count + 1);
+		out.middle.resize(n);
+		for (U i = 0; i < other; i++) out.offset[group[i]] += i ? 1 : n + 1 - other;
+		for (int i = 1; i <= count; i++) out.offset[i] += out.offset[i - 1];
+		for (U i = n; i--;) out.middle[--out.offset[group[id[i]]]] = i;
+
+		return out;
+	}
+	Blocks finish() {
+		storage.next += (8 * (spill + 1) + 63) & ~std::size_t(63);
+		auto *mask_bits = storage.take<U>((n + 31) / 32);
+		Blocks result;
+		result.prefix = storage.take<U>(n + 64);
+		if (!scan(result, mask_bits)) return restore();
+		if (!result.before && !result.after && n == m && cycle()) {
+			result.single = true;
+			return result;
+		}
+		result.before = peel(result.prefix, result.before);
+		U pinned = result.after;
+		if (result.before + pinned < n) trim(result);
+		if (!result.suffix) result.suffix = (::new (static_cast<void *>(record)) U[2 * n + 128]) + n;
+		U *end = result.suffix + result.after;
+		U *last = end - pinned;
+		if (pinned)
+			for (U j = 0; j < n; j += 32) last = emit(last, mask_bits[j / 32], j);
+		assert(last == end);
+		return result;
+	}
+};
+inline std::pair<int, std::vector<int>> solve(int n, std::span<const std::pair<int, int>> edges) {
+	Graph graph(n, edges.size());
+	if (graph.dense()) {
+		U *list = graph.dense_edges(), *p = list;
+		for (auto [u, v] : edges) {
+			*p++ = u;
+			*p++ = v;
+		}
+		return graph.contract(list).ids(n);
+	}
+	U i = 0;
+	for (; i + 32 < edges.size(); i++) {
+		__builtin_prefetch(graph.record + edges[i + 32].first, 1);
+		graph.add_edge(edges[i].first, edges[i].second);
+	}
+	for (; i < edges.size(); i++) graph.add_edge(edges[i].first, edges[i].second);
+	return graph.finish().ids(n);
+}
+#pragma GCC pop_options
+}
+#endif
+#endif

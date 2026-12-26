@@ -9,7 +9,7 @@
 
 int main(int argc, char **argv) {
 	constexpr unsigned p = 998244353;
-	unsigned stride = 14336;
+	unsigned stride = 8704;
 	if (argc > 3) throw std::invalid_argument("usage: generate_factorial_mod_batch [stride [bundle.cpp]]");
 	if (argc > 1) {
 		std::string_view arg = argv[1];
@@ -19,7 +19,8 @@ int main(int argc, char **argv) {
 			throw std::invalid_argument("invalid stride");
 	}
 
-	constexpr std::string_view start = "namespace factorial_mod_batch_detail {\ninline constexpr unsigned stride = ";
+	constexpr std::string_view start =
+	    "namespace factorial_mod_batch_detail {\ninline constexpr unsigned stride = ";
 	std::string suffix = "#endif\n";
 	if (argc > 2) {
 		std::ifstream in(argv[2]);
@@ -36,10 +37,10 @@ int main(int argc, char **argv) {
 	std::cout << start << stride << ";\nalignas(64) inline constexpr char packed[] =\n";
 	std::uint64_t value = (std::uint64_t(1) << 32) % p;
 	std::string line;
-	const unsigned width = argc > 2 ? 60000 : 400;
+	const unsigned width = argc > 2 ? 60000 : 1600;
 	for (unsigned k = 0, n = 0; k <= (p / 2) / stride; ++k) {
 		while (n < k * stride) value = value * ++n % p;
-		if (k % 4 == 2) continue;
+		if (k & -k & (2u | 8u | 32u)) continue;
 		for (unsigned j = 0; j < 30; j += 6) line += char(48 + ((value >> j) & 63));
 		if (line.size() == width) {
 			std::cout << "R\"(" << line << ")\"\n";

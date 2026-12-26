@@ -23,7 +23,9 @@ int main() {
 		check(values);
 		values.pop_back();
 	}
-	for (U k : {1u, 2u, 3u, 4u, 7u, 512u, 514u, p / (2 * step) - 2, p / (2 * step)}) {
+	constexpr U blocks = p / (2 * step);
+	for (U k : {1u, 2u, 3u, 4u, 7u, 8u, 9u, 16u, 24u, 31u, 32u, 33u, 64u, 512u, 514u,
+	            blocks - 32, blocks - 8, blocks - 2, blocks}) {
 		for (U d : {0u, 1u, 7u, 8u, 15u, 16u, step / 2 - 1, step / 2, step / 2 + 1}) {
 			for (U n : {k * step - d, k * step + d}) {
 				values.push_back(n);

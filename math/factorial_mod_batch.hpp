@@ -15,8 +15,9 @@ namespace factorial_mod_batch_detail {
 using U = std::uint32_t;
 using W = std::uint64_t;
 inline constexpr U P = 998244353, half = P / 2, halfcnt = half / stride;
-static_assert(half % stride == 0 && halfcnt % 4 == 0 && stride % 16 == 0);
-static_assert(sizeof(packed) == 5 * (halfcnt / 4 * 3 + 1) + 4);
+static_assert(half % stride == 0 && halfcnt % 64 == 0 && stride % 16 == 0);
+inline constexpr U last_index = halfcnt / 64 * 43;
+static_assert(sizeof(packed) == 5 * (last_index + 1) + 4);
 
 constexpr U power(U x, U e) {
 	U r = 1;
@@ -43,23 +44,30 @@ inline U table(U i) {
 inline constexpr U middle_factorial = 911660635;
 inline constexpr auto scale = [] {
 	struct Powers {
-		U lo[512], hi[halfcnt / 512 + 2];
+		U lo[512], hi[halfcnt / 512 + 1];
 	};
 	Powers p{};
-	for (U i = 0; i < 512; i++) p.lo[i] = power(2, i * stride);
+	for (U i = 0; i < 512; i++) p.lo[i] = power(2, i * stride + 64);
 	for (U i = 0; i <= halfcnt / 512; ++i) p.hi[i] = W(power(2, i * 512 * stride)) * middle_factorial % P;
-	p.hi[halfcnt / 512 + 1] = 1;
 	return p;
 }();
 
-inline U factor(U i, U f) { return W(table(i)) * (W(scale.lo[f & 511]) * scale.hi[f >> 9] % P) % P; }
+inline U factor(U i, U f) {
+	constexpr U inverse_r2 = power(2, P - 1 - 64);
+	U coeff = W(scale.lo[f & 511]) * scale.hi[f >> 9] % P;
+	return W(table(i)) * coeff % P * inverse_r2 % P;
+}
+
+template <class T> inline auto omitted(T x) { return (x & -x & (2u | 8u | 32u)) != 0u; }
+template <class T> inline T packed_index(T x) { return x - ((x + 1) >> 2) - ((x + 7) >> 4) - ((x + 31) >> 6); }
+
 inline U scalar(U n) {
 	if (n >= P) return 0;
 	U m = std::min(n, P - 1 - n), k = (m + stride / 2) / stride;
-	bool missing = k % 4 == 2;
-	U i = missing ? k / 2 : k, j = missing ? halfcnt - i : 0;
-	U a = missing ? factor(i - (i + 1) / 4, k) : table(i - (i + 1) / 4);
-	U b = table(j - (j + 1) / 4);
+	bool missing = omitted(k);
+	U i = packed_index(missing ? k / 2 : k);
+	U a = missing ? factor(i, k) : table(i);
+	U b = table(missing ? last_index - i : 0);
 	U marker = k * stride;
 	U &product = m < marker ? b : a;
 	for (U x = std::min(m, marker) + 1; x <= std::max(m, marker); ++x) product = W(product) * x % P;
@@ -199,7 +207,6 @@ inline void finish(U *ans, U *den, U len) {
 		w = mul(w, v);
 	}
 }
-inline UV packed_index(UV x) { return x - ((x + 1) >> 2); }
 inline void solve(std::span<const U> nums, U *ans) {
 	U size[blocks]{};
 	std::array<Batch, blocks> buckets{};
@@ -212,14 +219,15 @@ inline void solve(std::span<const U> nums, U *ans) {
 			u = u < P ? u : 0u;
 			UV b = u > half ? P - 1 - u : u;
 			UV z = (b + stride / 2) / stride;
-			IV miss = (z & 3) == 2;
-			UV u1 = packed_index(miss ? (z >> 1) : z), u2 = packed_index(miss ? (halfcnt - (z >> 1)) : 0u);
+			IV miss = omitted(z);
+			UV u1 = ((miss ? (z >> 1) : z) * 43) >> 6;
+			UV u2 = miss ? last_index - u1 : 0u;
 			for (U j = 0; j < 8; j++) {
 				__builtin_prefetch(&packed[u1[j] * 5]);
 				__builtin_prefetch(&packed[u2[j] * 5]);
 			}
 		}
-		alignas(32) U idx[8], xs[8], rem[8], bs[8], tmp[8]{};
+		alignas(32) U xs[8], rem[8], bs[8], tmp[8]{};
 		U valid = std::min<U>(8, nums.size() - i);
 		const U *p = nums.data() + i;
 		if (valid < 8) {
@@ -250,21 +258,24 @@ inline void solve(std::span<const U> nums, U *ans) {
 		UV res = (UV)_mm256_min_epu32(product, _mm256_sub_epi32(product, broadcast(P)));
 		res = sign ? P - res : res;
 		res = raw < P ? res : 0u;
-		IV miss = (k & 3) == 2;
-		UV i1 = packed_index(miss ? (k >> 1) : k), i2 = packed_index(miss ? (halfcnt - (k >> 1)) : 0u);
-		alignas(32) U side[8], offsets[8];
+		IV miss = omitted(k);
+		UV i1 = packed_index(miss ? (k >> 1) : k), i2 = miss ? last_index - i1 : 0u;
+		alignas(32) U side[8], bases[8];
 		Ops::store8(side, (V)i2);
-		Ops::store8(offsets, (V)(miss ? k : ((halfcnt / 512 + 1) * 512)));
+		V lo = _mm256_i32gather_epi32((const int *)scale.lo, (V)(k & 511), 4);
+		V hi = _mm256_i32gather_epi32((const int *)scale.hi, (V)(k >> 9), 4);
+		for (U j = 0; j < 8; ++j) bases[j] = table(i1[j]);
+		V base = Ops::load8(bases);
+		Ops::store8(bases, _mm256_blendv_epi8(base, mul(mul(lo, hi), base), (V)miss));
 		Ops::store8(xs, (V)x);
 		Ops::store8(rem, (V)(res | (d << 28 & 0x80000000u)));
-		Ops::store8(idx, (V)i1);
 		Ops::store8(bs, (V)(d >> 4));
-		for (U j = 0; j < valid; ++j) {
+		auto emit = [&](U j) {
 			U s = bs[j];
 			U pos = size[s]++;
 			auto &z = buckets[s];
 			z.starts[pos] = rem[j];
-			z.base[pos] = factor(idx[j], offsets[j]);
+			z.base[pos] = bases[j];
 			z.other[pos] = table(side[j]);
 			z.idx[pos] = i + j;
 			z.x[pos] = xs[j];
@@ -272,7 +283,12 @@ inline void solve(std::span<const U> nums, U *ans) {
 				compute(z, cap, s, ans, den.get());
 				size[s] = 0;
 			}
-		}
+		};
+		if (valid == 8) {
+#pragma GCC unroll 8
+			for (U j = 0; j < 8; ++j) emit(j);
+		} else
+			for (U j = 0; j < valid; ++j) emit(j);
 	}
 	for (U i = 0; i < blocks; ++i)
 		if (size[i]) {

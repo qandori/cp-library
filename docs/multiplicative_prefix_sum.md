@@ -26,7 +26,9 @@ auto prefix = sieve.prefix_sum(prime_prefix, phi);
 auto at10 = sieve.get(prefix, 10); // 32
 ```
 
-利用には、素数上の累積和の表 `prime_prefix` と、素数冪に対する値を返す関数 `prime_power` が必要です。
+上限での和だけが必要で、素数 $$p$$ に対して $$f(p)=a+bp$$ と書ける場合は、静的メンバ関数 `sum_linear` で直接求められます。例えば上の `phi` を使うと `MultiplicativePrefixSum<mint>::sum_linear(100, mint(-1), mint(1), phi)` は 3044 を返します。
+
+各商に対する和も必要な場合は、素数上の累積和の表 `prime_prefix` と、素数冪に対する値を返す関数 `prime_power` を用意します。
 
 ## prime_prefix に渡すもの
 
@@ -62,6 +64,7 @@ $$\displaystyle \texttt{prime\_prefix}[i]=G(q_i)=\sum_{\substack{p\leq q_i\\p\te
 | `index(x)` | `quotients()` に含まれる正の `x` の添字 | $$O(1)$$ |
 | `prime_sum_linear(a,b)` | 各要素が $$\displaystyle\sum_{p\leq q_i,\ p\text{ prime}}(a+bp)$$ の `vector<T>` を返す | $$\displaystyle O\!\left(\frac{n^{3/4}}{\log n}\right)$$ |
 | `prime_sum(integer_prefix)` | **入力：** $$\displaystyle\texttt{integer\_prefix}(x)=\sum_{k=1}^x g(k)$$ を `T` で返す関数。$$g(1)=1$$ かつ全ての正整数 $$a,b$$ に対して $$g(ab)=g(a)g(b)$$ を満たす完全乗法的な $$g$$ に限る。**返り値：** 各要素が $$\displaystyle\sum_{p\leq q_i,\ p\text{ prime}}g(p)$$ の `vector<T>` | $$\displaystyle O\!\left(\frac{n^{3/4}}{\log n}\right)$$ |
+| `static sum_linear(n,a,b,prime_power)` | $$f(p)=a+bp$$ のとき、1 から $$n$$ までの和を `T` で返す | $$\displaystyle O\!\left(\frac{n^{3/4}}{\log n}\right)$$ |
 | `sum(prime_prefix,prime_power)` | `F(n)` を `T` で返す | $$\displaystyle O\!\left(\frac{n^{3/4}}{\log n}\right)$$ |
 | `prefix_sum(prime_prefix,prime_power)` | 各要素が $$\displaystyle F(q_i)=\sum_{k=1}^{q_i}f(k)$$ の `vector<T>` を返す | $$\displaystyle O\!\left(\frac{n^{3/4}}{\log n}\right)$$ |
 | `get(table,x)` | 作った表の `x` に対する値。`x = 0` は 0 | $$O(1)$$ |
@@ -69,7 +72,9 @@ $$\displaystyle \texttt{prime\_prefix}[i]=G(q_i)=\sum_{\substack{p\leq q_i\\p\te
 
 `prime_power(p,e,pe)` は $$f(p^e)$$ を `T` で返します。`p` は素数、`e >= 1`、`pe = p^e <= n` です。同じ引数には同じ値を返してください。`prime_prefix` の素数上の値と、このコールバックの `e = 1` の値は一致する必要があります。高い冪に対する値は任意に指定できます。
 
-`T` は整数・modint など、0・1 の構築と加減乗算ができる型を使います。加算・乗算は順序や括弧の付け方を変えても同じ結果になり、`a*(b+c) == a*b+a*c` を満たす必要があります。0 の加算と 1 の乗算は値を変えず、各値から自身を引くと 0 になるものとします。コールバックの戻り値も `T` にしてください。除算は不要で、合成数 mod の型も使えます。`prime_sum_linear` では `std::uint64_t` から `T` への変換も使います。整数型の場合は、中間値もその型に収めてください。大きな整数和には `__int128_t` などを使えます。
+`sum_linear` の引数は順に、上限 `std::uint64_t n`、定数項 `T a`、一次の係数 `T b`、上記の `prime_power` です。引数は全て必須です。`n = 0` では 0、`n = 1` では 1 を返します。`prime_power(p,1,p)` は `a + b * T(p)` と一致させてください。コールバックが呼ばれる回数や順序は決まっていません。定数式 `T::mod()` と `x.val()` を持つ場合、前者は法、後者は法未満の非負の剰余を返すものとします。
+
+`T` は整数・modint など、0・1 の構築と加減乗算ができる型を使います。加算・乗算は順序や括弧の付け方を変えても同じ結果になり、`a*(b+c) == a*b+a*c` を満たす必要があります。0 の加算と 1 の乗算は値を変えず、各値から自身を引くと 0 になるものとします。コールバックの戻り値も `T` にしてください。除算は不要で、合成数 mod の型も使えます。`prime_sum_linear` と `sum_linear` では `std::uint64_t` から `T` への変換も使います。整数型の場合は、中間値もその型に収めてください。大きな整数和には `__int128_t` などを使えます。
 
 代表的な指定は次の通りです。
 
@@ -91,6 +96,6 @@ $$\displaystyle \texttt{prime\_prefix}[i]=G(q_i)=\sum_{\substack{p\leq q_i\\p\te
 
 上限 0 では表は空で、`sum` と `get(table,0)` は 0 です。上限 1 では `sum` は 1 です。呼び出しはオブジェクトや入力の表を変更しないため、別の関数や異なる素数冪の値で計算領域を再利用できます。コピーは独立し、ムーブ後の元は上限 0 の状態になります。必要な領域は入力に応じて増えるため、時間とメモリに収まる範囲で使ってください。
 
-内部の処理は [Library Checker の提出](https://judge.yosupo.jp/submission/405757) を参考にしています。
+内部の処理は Library Checker の [提出 405757](https://judge.yosupo.jp/submission/405757) と [提出 427205](https://judge.yosupo.jp/submission/427205) を参考にしています。
 
-`T` の演算とコールバックを $$O(1)$$ とすると、構築は $$\displaystyle O(\sqrt n\log\log n)$$ 時間・$$\displaystyle O(\sqrt n)$$ 空間です。`prime_sum`・`prime_sum_linear`・`sum`・`prefix_sum` はそれぞれ $$\displaystyle O\!\left(\frac{n^{3/4}}{\log n}\right)$$ 時間、保持する表と作業領域は $$\displaystyle O(\sqrt n)$$ です。表の参照は $$O(1)$$、コピーは $$\displaystyle O(\sqrt n)$$ 時間・空間です。`n <= 1` は定数時間で処理します。
+`T` の演算とコールバックを $$O(1)$$ とすると、構築は $$\displaystyle O(\sqrt n\log\log n)$$ 時間・$$\displaystyle O(\sqrt n)$$ 空間です。`prime_sum`・`prime_sum_linear`・`sum_linear`・`sum`・`prefix_sum` はそれぞれ $$\displaystyle O\!\left(\frac{n^{3/4}}{\log n}\right)$$ 時間、保持する表と作業領域は $$\displaystyle O(\sqrt n)$$ です。`sum_linear` は呼び出し間で表を保持しません。表の参照は $$O(1)$$、コピーは $$\displaystyle O(\sqrt n)$$ 時間・空間です。`n <= 1` は定数時間で処理します。

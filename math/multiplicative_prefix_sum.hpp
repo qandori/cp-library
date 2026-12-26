@@ -3,6 +3,8 @@
 
 #include "../components/floor_quotients.hpp"
 #include "../components/multiplicative_sum_backend.hpp"
+#include "../components/multiplicative_linear_sum.hpp"
+#include <type_traits>
 #include "prime_sieve.hpp"
 #include <algorithm>
 #include "../components/assert.hpp"
@@ -203,6 +205,21 @@ template<class T> class MultiplicativePrefixSum {
 		}
 		for (auto& value : result) value += T(1);
 		return result;
+	}
+	template<class PrimePower>
+	static T sum_linear(std::uint64_t n, T constant, T linear, PrimePower prime_power) {
+#if defined(__AVX2__) && defined(__x86_64__)
+		if constexpr (requires { std::integral_constant<std::uint64_t, T::mod()>{}; constant.val(); }) {
+			if constexpr (T::mod() > 1 && T::mod() <= (1u << 29)) {
+				if (n >= (UINT64_C(1) << 26) && n <= (UINT64_C(1) << 44)) {
+					using Solver = multiplicative_linear_detail::Solver<T::mod(), PrimePower>;
+					return T(Solver(n, constant.val(), linear.val(), prime_power).solve());
+				}
+			}
+		}
+#endif
+		MultiplicativePrefixSum sieve(n);
+		return sieve.sum(sieve.prime_sum_linear(constant, linear), std::move(prime_power));
 	}
 	template<class PrimePower> T sum(const std::vector<T>& prime_prefix, PrimePower prime_power) const {
 		assert(prime_prefix.size() == size());

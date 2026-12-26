@@ -783,6 +783,7 @@
 | `components/montgomery.hpp` | Montgomery 64 | [使い方](docs/montgomery.md) |
 | `components/montgomery32.hpp` | Montgomery 32 | [使い方](docs/montgomery32.md) |
 | `components/mod_fast_core.hpp` | 定数時間 mod 演算の内部部品 | [使い方](docs/mod_fast_core.md) |
+| `components/multiplicative_linear_sum.hpp` | 素数上で一次式になる乗法的関数の和の内部処理 | [使い方](docs/multiplicative_linear_sum.md) |
 | `components/multiplicative_sum_backend.hpp` | 乗法的関数の和の内部処理 | [使い方](docs/multiplicative_sum_backend.md) |
 | `components/mod_linear_prefix_min.hpp` | Mod of Linear の prefix minimum の内部走査 | [使い方](docs/mod_linear_prefix_min.md) |
 | `components/matrix_arithmetic.hpp` | 行列の内部演算 | [使い方](docs/matrix_arithmetic.md) |

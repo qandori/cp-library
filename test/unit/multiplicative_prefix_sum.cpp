@@ -164,7 +164,29 @@ void divisor_sum_case() {
 	assert(sum == expected);
 }
 
+template<unsigned Mod>
+void linear_case(std::uint64_t n, int a, int b) {
+	using T = MultiplicativeSumModint<Mod>;
+	auto value = [=](std::uint64_t p, unsigned e, std::uint64_t pe) {
+		assert(p >= 2 && e > 0 && pe <= n);
+		std::uint64_t q = 1;
+		for (unsigned i = 0; i < e; ++i) q *= p;
+		assert(q == pe);
+		if (e == 1) return T(a) + T(b) * T(p);
+		return T(pe) - T(7 * e) + T(11);
+	};
+	MultiplicativePrefixSum<T> sieve(n);
+	auto expected = sieve.sum(sieve.prime_sum_linear(T(a), T(b)), value);
+	assert(MultiplicativePrefixSum<T>::sum_linear(n, T(a), T(b), value) == expected);
+}
+
 int main() {
+	linear_case<469762049>(0, 1, -1);
+	linear_case<469762049>(1, 0, 0);
+	linear_case<469762049>((1ULL << 26) - 1, 0, 1);
+	linear_case<469762049>(1ULL << 26, -3, 2);
+	linear_case<36>((1ULL << 26) + 1, 0, 0);
+	linear_case<536870912>((1ULL << 31) + 11, -1, -1);
 	divisor_sum_case();
 	cases<std::int64_t>();
 	cases<mint>();
@@ -197,6 +219,7 @@ int main() {
 	auto prime = custom.prime_sum_linear(Ring(-1), Ring(1));
 	auto phi = [](std::uint64_t p, unsigned, std::uint64_t pe) { return Ring(pe - pe / p); };
 	assert(custom.sum(prime, phi).value == 3044);
+	assert(MultiplicativePrefixSum<Ring>::sum_linear(100, Ring(-1), Ring(1), phi).value == 3044);
 	assert(custom.get(custom.prefix_sum(prime, phi), 10).value == 32);
 	MultiplicativePrefixSum<mint> move_only(100);
 	auto count_only = move_only.prime_sum([token = std::make_unique<int>(0)](std::uint64_t x) { return mint(x + *token); });

@@ -14,9 +14,8 @@ int main() {
 		std::uint64_t n = 0;
 		unsigned a = 0, b = 0;
 		input.read(n), input.read(a), input.read(b);
-		MultiplicativePrefixSum<M> sieve(n);
-		auto primes = sieve.prime_sum_linear(M(a), M(b));
-		auto answer = sieve.sum(primes, [a, b](std::uint64_t p, unsigned e, std::uint64_t) { return M(a) * M(e) + M(b) * M(p); });
+		auto answer = MultiplicativePrefixSum<M>::sum_linear(n, M(a), M(b),
+			[a, b](std::uint64_t p, unsigned e, std::uint64_t) { return M(a) * M(e) + M(b) * M(p); });
 		output.println(answer.val());
 	}
 }

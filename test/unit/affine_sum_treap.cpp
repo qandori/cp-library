@@ -112,6 +112,25 @@ void compact_values(int n) {
 	auto value = [&] { return rng() % 3 ? rng() & 0x7fffffff : 0x7fffffff; };
 	std::generate(a.begin(), a.end(), value);
 	Tree tree(a);
+	for (int round = 0; round < 4; ++round) {
+		for (int i = 0; i < 180; ++i) {
+			int l = rng() % n, r = rng() % n;
+			if (l > r) std::swap(l, r);
+			tree.reverse(l, r + 1);
+			std::reverse(a.begin() + l, a.begin() + r + 1);
+		}
+		auto copy = tree;
+		auto v = value();
+		tree.insert(n / 2, v);
+		a.insert(a.begin() + n / 2, v);
+		assert(tree.erase(3) == a[3]);
+		a.erase(a.begin() + 3);
+		copy.set(5, ~T(0));
+		assert(copy.get(5) == ~T(0));
+		for (int i = 1; i <= 8; ++i)
+			assert(tree.prod(i, n - i) == std::accumulate(a.begin() + i, a.end() - i, T(0)));
+		assert(tree.all_prod() == std::accumulate(a.begin(), a.end(), T(0)));
+	}
 	for (int i = 0; i < 1700; ++i) {
 		int p = rng() % n;
 		auto v = value();
@@ -156,6 +175,7 @@ int main() {
 #if defined(__AVX2__) && defined(__x86_64__)
 	small_blocks<mint>();
 	small_blocks<StaticModint<15>>();
+	small_blocks<StaticModint<(1U << 30) - 1>>();
 	small_blocks<std::uint64_t>();
 	using A = reversible_treap_detail::AffineSum<std::uint64_t>;
 	using F = A::F;

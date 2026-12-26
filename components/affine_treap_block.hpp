@@ -34,30 +34,41 @@ class AffineBlock {
 		for (int i = 0; i < 5; ++i) x *= 2 - mod * x;
 		return 0U - x;
 	}();
+	static constexpr Word missing = ~Word(0);
 	static constexpr Word one = modular ? (Wide(1) << 32) % mod : 1;
 	static_assert(Width >= 12 && Limit >= Width);
 	static constexpr int minimum = Width / 6;
 	struct Transform { Word a, b; };
 	using Cell = std::conditional_t<compact, U, Word>;
-	using Buffer = std::array<Cell, 2 * Width + 16>;
+	using Cells = std::array<Cell, 2 * Width + 16>;
+	struct alignas(64) AlignedCells : Cells {};
+	using Buffer = std::conditional_t<modular, AlignedCells, Cells>;
 	using Tree = range_affine_sum_detail::SimdTree<mod>;
 public:
 	static constexpr int capacity = Limit;
 	struct Pool {
 		std::vector<Buffer> blocks;
 		std::vector<int> free;
+		std::vector<Word> cached;
 		int acquire() {
 			if (free.empty()) {
 				blocks.emplace_back();
+				if constexpr (compact) cached.push_back(missing);
 				return int(blocks.size()) - 1;
 			}
 			int i = free.back();
+			if constexpr (compact) cached[i] = missing;
 			free.pop_back();
 			return i;
 		}
-		void clear() { blocks.clear(); free.clear(); }
-		void reserve(std::size_t n) { blocks.reserve(2 * n / Width + 4); }
-		std::size_t bytes() const { return blocks.capacity() * sizeof(Buffer) + free.capacity() * sizeof(int); }
+		void clear() { blocks.clear(); free.clear(); cached.clear(); }
+		void reserve(std::size_t n) {
+			blocks.reserve(2 * n / Width + 4);
+			if constexpr (compact) cached.reserve(2 * n / Width + 4);
+		}
+		std::size_t bytes() const {
+			return blocks.capacity() * sizeof(Buffer) + free.capacity() * sizeof(int) + cached.capacity() * sizeof(Word);
+		}
 	};
 
 private:
@@ -65,7 +76,7 @@ private:
 	std::vector<Word> sums, scale, shift;
 	int count = 0, streak = 0;
 	Word all = 0;
-	bool applied = false, indexed = false;
+	bool applied = false, indexed = false, deferred = false;
 	Tree cache;
 
 	static Word encode(T x) {
@@ -130,13 +141,14 @@ private:
 	}
 	template<class V>
 	static Word sum(const V *p, int n) { return reduce(total(p, n)); }
-	static Vec broadcast(Vec x, const typename Tree::Factor &a) {
-		Vec odd = _mm256_shuffle_epi32(x, 0xf5), m = _mm256_set1_epi32(mod);
-		auto half = [&](Vec v) {
-			Vec q = _mm256_mul_epu32(v, a.inverse_product);
+	static Vec translation_bias(Word b) { return _mm256_set1_epi32(U((Wide(b) << 32) / mod) + 1); }
+	static Vec broadcast(Vec x, const typename Tree::Factor &a, Vec b = _mm256_setzero_si256()) {
+		Vec odd = _mm256_srli_epi64(x, 32), m = _mm256_set1_epi32(mod);
+		Vec z = _mm256_add_epi32(_mm256_mullo_epi32(x, a.inverse_product), b);
+		auto half = [&](Vec v, Vec q) {
 			return _mm256_add_epi64(_mm256_mul_epu32(v, a.multiplier), _mm256_mul_epu32(q, m));
 		};
-		return _mm256_blend_epi32(_mm256_shuffle_epi32(half(x), 0xf5), half(odd), 0xaa);
+		return _mm256_blend_epi32(_mm256_srli_epi64(half(x, z), 32), half(odd, _mm256_srli_epi64(z, 32)), 0xaa);
 	}
 	static Vec mapped_sum(Vec x, Vec n, Vec a, Vec b) {
 		auto half = [&](Vec u, Vec v) {
@@ -145,20 +157,20 @@ private:
 			return _mm256_add_epi64(p, _mm256_mul_epu32(q, _mm256_set1_epi32(mod)));
 		};
 		Vec lo = half(x, n);
-		Vec hi = half(_mm256_shuffle_epi32(x, 0xf5), _mm256_shuffle_epi32(n, 0xf5));
+		Vec hi = half(_mm256_srli_epi64(x, 32), _mm256_shuffle_epi32(n, 0xf5));
 		return _mm256_blend_epi32(_mm256_shuffle_epi32(lo, 0xf5), hi, 0xaa);
 	}
 	template<bool tail = false>
 	static void transform(Cell *p, int n, Transform f) {
 		if constexpr (modular) {
 			auto m = Tree::factor(f.a);
-			Vec b = _mm256_set1_epi32(f.b);
+			Vec b = translation_bias(f.b);
 			int i = 0;
 #pragma GCC unroll 4
-			for (; i + (tail ? 1 : 8) <= n; i += 8) store(p + i, Tree::add(broadcast(load(p + i), m), b));
+			for (; i + (tail ? 1 : 8) <= n; i += 8) store(p + i, broadcast(load(p + i), m, b));
 			if (!tail && i < n) {
 				Vec v = load(p + i);
-				store(p + i, _mm256_blendv_epi8(v, Tree::add(broadcast(v, m), b), mask(n - i)));
+				store(p + i, _mm256_blendv_epi8(v, broadcast(v, m, b), mask(n - i)));
 			}
 		} else {
 			for (int i = 0; i < n; ++i) p[i] = f.a * p[i] + f.b;
@@ -238,8 +250,34 @@ private:
 		return {finish_search(x, l), finish_search(y, r)};
 	}
 	bool reversed(int i) const { return int(tag[i]) < 0; }
-	Cell *data(Pool &pool, int i) const { return pool.blocks[reversed(i) ? ~tag[i] : tag[i]].data(); }
+	U slot(int i) const { return reversed(i) ? ~tag[i] : tag[i]; }
+	Cell *data(Pool &pool, int i) const { return pool.blocks[slot(i)].data(); }
+	Word cached_sum(Pool &pool, int i) const {
+		Word &x = pool.cached[slot(i)];
+		if (x == missing) x = sum(data(pool, i), length(i));
+		return x;
+	}
+	void invalidate(Pool &pool, int i) {
+		if constexpr (compact) if (deferred) pool.cached[slot(i)] = missing;
+	}
+	void count_reverse(Pool &pool) {
+		if constexpr (compact) {
+			streak = std::min(streak + 1, 64);
+			if (streak < 64 || deferred) return;
+			for (int i = 0; i < count; ++i) pool.cached[slot(i)] = sums[i];
+			deferred = true;
+		}
+	}
+	void count_query(Pool &pool) {
+		if constexpr (compact) {
+			streak = std::max(0, streak - 16);
+			if (streak || !deferred) return;
+			for (int i = 0; i < count; ++i) sums[i] = cached_sum(pool, i);
+			deferred = false;
+		}
+	}
 	void flush(Pool &pool, int i) {
+		invalidate(pool, i);
 		if constexpr (!compact) if (applied && (scale[i] != one || shift[i])) {
 			transform<true>(data(pool, i), length(i), {scale[i], shift[i]});
 			scale[i] = one;
@@ -353,7 +391,7 @@ private:
 		}
 	}
 	Word read(Pool &pool, int i, int l, int n) const {
-		if (n == length(i)) return sums[i];
+		if (n == length(i)) return compact && deferred ? cached_sum(pool, i) : sums[i];
 		if (reversed(i)) l = length(i) - l - n;
 		Word s = sum(data(pool, i) + l, n);
 		if constexpr (compact) return s;
@@ -379,7 +417,7 @@ private:
 		if constexpr (modular) {
 			auto m = Tree::factor(f.a);
 			Vec offset = _mm256_set1_epi32(scaled(f.b));
-			Vec b = _mm256_set1_epi32(f.b), previous = _mm256_setzero_si256();
+			Vec b = translation_bias(f.b), previous = _mm256_setzero_si256();
 			const U *lengths = pos.data();
 			U *v = sums.data(), *a = scale.data(), *t = shift.data();
 			auto step = [&](int i, bool full) {
@@ -392,7 +430,7 @@ private:
 				};
 				update(v, x, mapped_sum(x, n, m.multiplier, offset));
 				update(a, y, broadcast(y, m));
-				update(t, z, Tree::add(broadcast(z, m), b));
+				update(t, z, broadcast(z, m, b));
 			};
 			int i = l;
 #pragma GCC unroll 2
@@ -488,6 +526,7 @@ public:
 		if (reversed(i)) p = n - 1 - p;
 		Cell *x = data(pool, i);
 		Word v = x[p];
+		invalidate(pool, i);
 		if (applied) v = add(multiply(scale[i], v), shift[i]);
 		std::memmove(x + p, x + p + 1, sizeof(Cell) * (n - p - 1));
 		sums[i] = sub(sums[i], v);
@@ -498,6 +537,7 @@ public:
 	}
 	void reverse(Pool &pool, int l, int r) {
 		stop_index(pool);
+		count_reverse(pool);
 		auto [i, j] = endpoints(l, r - 1);
 		if (i == j) {
 			Cell *p = data(pool, i) + (reversed(i) ? pos[i + 1] - r : l - pos[i]);
@@ -540,23 +580,25 @@ public:
 			std::memmove(y + u, y + v, right * sizeof(Cell));
 			reverse_copy(scratch, u, y);
 		}
-		Word aggregate = add(sums[i], sums[j]);
-		if (left + v < u + right) {
-			sums[first] = sum(data(pool, first), left + v);
-			sums[last_slot] = sub(aggregate, sums[first]);
-		} else {
-			sums[last_slot] = sum(data(pool, last_slot), u + right);
-			sums[first] = sub(aggregate, sums[last_slot]);
+		if (!compact || !deferred) {
+			Word aggregate = add(sums[i], sums[j]);
+			if (left + v < u + right) {
+				sums[first] = sum(data(pool, first), left + v);
+				sums[last_slot] = sub(aggregate, sums[first]);
+			} else {
+				sums[last_slot] = sum(data(pool, last_slot), u + right);
+				sums[first] = sub(aggregate, sums[last_slot]);
+			}
 		}
 		if (outside) {
 			U temp = tag[i];
 			tag[i] = ~tag[j];
 			tag[j] = ~temp;
-			std::swap(sums[i], sums[j]);
+			if (!compact || !deferred) std::swap(sums[i], sums[j]);
 		}
 		invert<true>(pos.data() + i + 1, j - i, l + r);
 		invert<true>(tag.data() + i + 1, j - i - 1, ~0u);
-		invert(sums.data() + i + 1, j - i - 1);
+		if (!compact || !deferred) invert(sums.data() + i + 1, j - i - 1);
 		if constexpr (!compact) if (applied) {
 			invert(scale.data() + i + 1, j - i - 1);
 			invert(shift.data() + i + 1, j - i - 1);
@@ -565,14 +607,18 @@ public:
 		if (right + u > Width || right + u < minimum) fix(pool, j);
 		if (left + v > Width || left + v < minimum) fix(pool, i);
 	}
-	T prod(Pool &pool, int l, int r) const {
+	T prod(Pool &pool, int l, int r) {
 		if constexpr (modular) if (indexed) return decode(cache.prod(l, r));
+		count_query(pool);
 		auto [i, j] = endpoints(l, r - 1);
 		if (i == j) return decode(read(pool, i, l - pos[i], r - l));
 		__builtin_prefetch(data(pool, i));
 		__builtin_prefetch(data(pool, j));
-		return decode(reduce(total(sums.data() + i + 1, j - i - 1) + read(pool, i, l - pos[i], pos[i + 1] - l)
-			+ read(pool, j, 0, r - pos[j])));
+		Wide inner = 0;
+		if (compact && deferred) {
+			for (int k = i + 1; k < j; ++k) inner += cached_sum(pool, k);
+		} else inner = total(sums.data() + i + 1, j - i - 1);
+		return decode(reduce(inner + read(pool, i, l - pos[i], pos[i + 1] - l) + read(pool, j, 0, r - pos[j])));
 	}
 	void apply(Pool &pool, int l, int r, const Action &action) requires (!compact) {
 		Transform f{encode(action.a), encode(action.b)};
@@ -631,7 +677,7 @@ private:
 public:
 	int size() const { return small ? small->size() : Base::size(); }
 	T all_prod() const { return small ? small->all_prod() : Base::all_prod(); }
-	std::size_t bytes() const { return Base::bytes() + (small ? small->bytes() : 0); }
+	std::size_t bytes() const { return small ? small->bytes() : Base::bytes(); }
 	void build(Pool &pool, const T *values, int n) {
 		if (*std::max_element(values, values + n) <= 0x7fffffff)
 			small.emplace().build(pool.compact, values, n);
@@ -641,7 +687,7 @@ public:
 		if (small) small->reverse(pool.compact, l, r);
 		else Base::reverse(pool, l, r);
 	}
-	T prod(Pool &pool, int l, int r) const {
+	T prod(Pool &pool, int l, int r) {
 		return small ? small->prod(pool.compact, l, r) : Base::prod(pool, l, r);
 	}
 	void collect(Pool &pool, std::vector<T> &out) {

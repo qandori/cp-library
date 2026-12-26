@@ -800,6 +800,7 @@
 | `components/mint_inner_product.hpp` | mint の積和部品 | [使い方](docs/mint_inner_product.md) |
 | `components/mint_simd.hpp` | modint998244353 の共通 SIMD 演算 | [使い方](docs/mint_simd.md) |
 | `components/prime_binomial_table.hpp` | 素数を法とする二項係数の前計算 | [使い方](docs/prime_binomial_table.md) |
+| `components/binomial_prime_power.hpp` | 素数冪を法とする二項係数 | [使い方](docs/binomial_prime_power.md) |
 | `components/square_matrix_view.hpp` | 正方行列の入力と 2 項の線形結合 | [使い方](docs/square_matrix_view.md) |
 
 ### components/string

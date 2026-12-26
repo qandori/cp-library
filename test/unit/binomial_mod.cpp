@@ -34,6 +34,28 @@ int main() {
 			if (k) assert(comb(n, k) == (std::uint64_t(comb(n - 1, k)) + comb(n - 1, k - 1)) % m);
 		}
 	}
+	for (unsigned m : {3u, 4u, 5u, 7u, 9u, 11u, 25u, 27u, 49u, 81u, 121u, 125u, 127u, 131u, 510510u, 720720u}) {
+		BinomialMod small(m, 1024), full(m);
+		for (int i = 0; i < 500; ++i) {
+			std::int64_t n = i < 50 ? INT64_MAX - i : std::int64_t(rng() & INT64_MAX);
+			auto k = std::int64_t(rng() % (std::uint64_t(n) + 1));
+			assert(full(n, k) == small(n, k));
+			assert(full(n, n & k) == small(n, n & k));
+		}
+	}
+	for (unsigned e = 2; e <= 20; ++e) {
+		unsigned m = 1u << e;
+		BinomialMod comb(m, 1u << 20);
+		for (int k = 1; k <= 64; ++k) {
+			auto n = INT64_MAX - (k % 13);
+			assert(comb(n, k) == exact(n, k, m));
+		}
+		for (int i = 0; i < 100; ++i) {
+			auto k = std::int64_t(rng() & (INT64_MAX / 2)) + 1;
+			assert((comb(INT64_MAX, k) & 1u) == 1);
+			assert(comb(INT64_MAX, k) == (comb(INT64_MAX - 1, k - 1) + comb(INT64_MAX - 1, k)) % m);
+		}
+	}
 	for (std::uint32_t m : {1000000007U, 998244353U, 2147483648U, 3221225472U, 3486784401U, 4294967291U, 4294967295U}) {
 		BinomialMod comb(m, 250);
 		assert(comb.max_n() == 250);

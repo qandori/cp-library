@@ -1,6 +1,6 @@
 # Library Checker 提出用コード
 
-199 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
+200 問題の提出用コードです。各 `.cpp` の全体を C++23 として提出してください。ライブラリの依存コードは展開済みです。
 
 同じ問題に複数の検証実装がある場合は、代表実装を 1 つ掲載しています。
 
@@ -231,6 +231,7 @@ Prefix Sum of Binomial Coefficient は 2026-10-25 に追加しました。この
 | [Stirling Number of the Second Kind (Small p, Large n)](https://judge.yosupo.jp/problem/stirling_number_of_the_second_kind_small_p_large_n) | [stirling_number_of_the_second_kind_small_p_large_n.cpp](https://github.com/qandori/cp-library/blob/main/submissions/stirling_number_of_the_second_kind_small_p_large_n.cpp) | [stirling_number_of_the_second_kind_small_p_large_n.test.cpp](../test/stirling_number_of_the_second_kind_small_p_large_n.test.cpp) | — | — |
 | [Factorial](https://judge.yosupo.jp/problem/factorial) | [factorial.cpp](https://github.com/qandori/cp-library/blob/main/submissions/factorial.cpp) | [factorial_mod.test.cpp](../test/factorial_mod.test.cpp) | — | — |
 | [Many Factorials](https://judge.yosupo.jp/problem/many_factorials) | [many_factorials.cpp](https://github.com/qandori/cp-library/blob/main/submissions/many_factorials.cpp) | [factorial_mod_batch.test.cpp](../test/factorial_mod_batch.test.cpp) | — | — |
+| [Binomial Coefficient](https://judge.yosupo.jp/problem/binomial_coefficient) | [binomial_coefficient.cpp](https://github.com/qandori/cp-library/blob/main/submissions/binomial_coefficient.cpp) | [binomial_mod.test.cpp](../test/binomial_mod.test.cpp) | — | — |
 
 ## AtCoder の解説
 

@@ -74,10 +74,21 @@ void large_graphs() {
 	constexpr int n = 16397;
 	std::mt19937 random(1327);
 	std::vector<std::pair<int, int>> edges;
-	for (int m : {n / 2, n, n + n / 4, 4 * n - 1, 4 * n}) {
+	for (int m : {n / 16, n / 5, n / 5 + 1, n, n + n / 4, 4 * n - 1, 4 * n}) {
 		while (int(edges.size()) < m) edges.emplace_back(random() % n, random() % n);
 		check_large(n, edges);
 	}
+	edges.clear();
+	for (int i = 0; i < n / 8; ++i) edges.emplace_back(i, i % 2 ? n - 1 - i / 256 : i / 256);
+	check_large(n, edges);
+	edges.clear();
+	for (int v = 1; v + 2 < n; v += 32) {
+		edges.emplace_back(v, v + 1);
+		edges.emplace_back(v, v + 1);
+		edges.emplace_back(v + 1, v);
+		edges.emplace_back(v + 1, v + 2);
+	}
+	check_large(n, edges);
 	edges.clear();
 	for (int i = 0; i < n; ++i) edges.emplace_back(i, (i + 1) % n);
 	check_large(n, edges);

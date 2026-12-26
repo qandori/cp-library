@@ -183,6 +183,7 @@ inline std::pair<int, std::vector<int>> ids(int n, std::span<const std::pair<int
 #include <cstring>
 #include <immintrin.h>
 #include <new>
+#include <type_traits>
 #include <sys/mman.h>
 namespace scc_detail::packed {
 using U = unsigned;
@@ -234,11 +235,6 @@ struct Storage {
 		if (region == MAP_FAILED) ::operator delete[](begin, std::align_val_t(64));
 		else munmap(region, bytes + page);
 	}
-	void populate() {
-#ifdef MADV_POPULATE_WRITE
-		if (region != MAP_FAILED) madvise(begin, next - begin, MADV_POPULATE_WRITE);
-#endif
-	}
 	template <class T> T *take(std::size_t n) {
 		auto *p = next;
 		next += (sizeof(T) * n + 63) & ~std::size_t(63);
@@ -278,18 +274,18 @@ struct Blocks {
 #pragma GCC push_options
 _Pragma("GCC target(\"avx2,popcnt\")")
 #pragma GCC optimize("O3")
-struct Graph {
+template <bool compact>
+struct PackedGraph {
+	using Record = std::conditional_t<compact, U, L>;
 	U n, m;
 	Storage storage;
-	L *record;
+	Record *record;
 	B *degree;
 	std::byte *extra;
 	U spill = 0;
-	Graph(U n, U m)
-	    : n(n), m(m), storage(std::size_t(n) * 32 + std::size_t(m) * 12 + 4096), record(storage.take<L>(n + 64)),
-	      degree(storage.take<B>(n + 64)), extra(storage.next) {
-		storage.populate();
-	}
+	PackedGraph(U n, U m)
+	    : n(n), m(m), storage(std::size_t(n) * 32 + std::size_t(m) * 12 + 4096),
+	      record(storage.take<Record>(n + 64)), degree(storage.take<B>(n + 64)), extra(storage.next) {}
 	bool dense() const { return m >= 4 * n; }
 	U *dense_edges() { return storage.take<U>(2 * m); }
 	static L load_edge(const std::byte *extra, U index) {
@@ -297,64 +293,97 @@ struct Graph {
 		std::memcpy(&x, extra + 8 * index, 8);
 		return x;
 	}
-	static void append(L *record, B *degree, std::byte *extra, U &spill, U u, U v) {
-		++degree[v];
-		L x = record[u], y = (x << 20) | ((u ^ v) | base);
-		if (x >> 40) [[unlikely]] {
-			L rest = x >> 20;
-			std::memcpy(extra + 8 * ++spill, &rest, 8);
-			y = (y & ((L(1) << 40) - 1)) | (L(flag + spill) << 40);
+	static void append(Record *record, B *degree, std::byte *extra, U &spill, U u, U v) {
+		if constexpr (compact) {
+			degree[u] |= 128;
+			++degree[v];
+			U x = record[u];
+			L rest = x | (L(v) << 32);
+			std::memcpy(extra + 8 * (spill + 1), &rest, 8);
+			spill += x != 0;
+			record[u] = x ? base + spill : v + 1;
+		} else {
+			++degree[v];
+			L x = record[u], y = (x << 20) | ((u ^ v) | base);
+			if (x >> 40) [[unlikely]] {
+				L rest = x >> 20;
+				std::memcpy(extra + 8 * ++spill, &rest, 8);
+				y = (y & ((L(1) << 40) - 1)) | (L(flag + spill) << 40);
+			}
+			record[u] = y;
 		}
-		record[u] = y;
 	}
 	void add_edge(U u, U v) { append(record, degree, extra, spill, u, v); }
 	template <class F> inline void each(U u, L x, F f) {
 		auto *ext = extra;
-		f((x & mask) ^ u);
-		if (x & (L(flag - 1) << 20)) f((x >> 20 & mask) ^ u);
-		auto h = x >> 40;
-		while (h >= flag) {
-			auto k = load_edge(ext, h - flag);
-			f((k & mask) ^ u);
-			h = k >> 20;
+		if constexpr (compact) {
+			while (x > base) {
+				L p = load_edge(ext, x - base);
+				f(U(p >> 32));
+				x = U(p);
+			}
+			f(U(x) - 1);
+		} else {
+			f((x & mask) ^ u);
+			if (x & (L(flag - 1) << 20)) f((x >> 20 & mask) ^ u);
+			auto h = x >> 40;
+			while (h >= flag) {
+				auto k = load_edge(ext, h - flag);
+				f((k & mask) ^ u);
+				h = k >> 20;
+			}
+			if (h) f((h & mask) ^ u);
 		}
-		if (h) f((h & mask) ^ u);
 	}
 	[[gnu::noinline]] U peel(U *q, U t) {
-		auto *__restrict a = record;
-		auto *__restrict d = degree;
-		auto *__restrict ext = extra;
-		L tail = t;
-		U more[512];
-		auto visit = [&](U v) {
-			q[tail] = v;
-			asm("subb $1,%1\n\tadcq $0,%0" : "+r"(tail), "+m"(d[v])::"cc");
-		};
-		for (U j = 0; j < tail;) {
-			U end = std::min<L>(j + 512, tail);
-			U cnt = 0;
-			for (; j < end; j++) {
-				if (j + 32 < tail) __builtin_prefetch(a + q[j + 32]);
-				U u = q[j];
-				L x = a[u];
-				visit((x & mask) ^ u);
-				visit(((x >> 20) & mask) ^ u);
-				auto h = x >> 40;
-				more[cnt] = u;
-				cnt += h != 0;
+		if constexpr (compact) {
+			auto *a = record;
+			auto *d = degree;
+			for (U i = 0; i < t; ++i) {
+				if (i + 24 < t) __builtin_prefetch(a + q[i + 24]);
+				U u = q[i];
+				each(u, a[u], [&](U v) {
+					q[t] = v;
+					t += d[v]-- == 0;
+				});
 			}
-			for (U i = 0; i < cnt; i++) {
-				U u = more[i];
-				L h = a[u] >> 40;
-				while (h >= flag) [[unlikely]] {
-					auto k = load_edge(ext, h - flag);
-					visit((k & mask) ^ u);
-					h = k >> 20;
+			return t;
+		} else {
+			auto *__restrict a = record;
+			auto *__restrict d = degree;
+			auto *__restrict ext = extra;
+			L tail = t;
+			U more[512];
+			auto visit = [&](U v) {
+				q[tail] = v;
+				asm("subb $1,%1\n\tadcq $0,%0" : "+r"(tail), "+m"(d[v])::"cc");
+			};
+			for (U j = 0; j < tail;) {
+				U end = std::min<L>(j + 512, tail);
+				U cnt = 0;
+				for (; j < end; j++) {
+					if (j + 32 < tail) __builtin_prefetch(a + q[j + 32]);
+					U u = q[j];
+					L x = a[u];
+					visit((x & mask) ^ u);
+					visit(((x >> 20) & mask) ^ u);
+					auto h = x >> 40;
+					more[cnt] = u;
+					cnt += h != 0;
 				}
-				visit((h & mask) ^ u);
+				for (U i = 0; i < cnt; i++) {
+					U u = more[i];
+					L h = a[u] >> 40;
+					while (h >= flag) [[unlikely]] {
+						auto k = load_edge(ext, h - flag);
+						visit((k & mask) ^ u);
+						h = k >> 20;
+					}
+					visit((h & mask) ^ u);
+				}
 			}
+			return tail;
 		}
-		return tail;
 	}
 	static constexpr auto indices = [] {
 		std::array<L, 256> v{};
@@ -372,7 +401,6 @@ struct Graph {
 		return ptr;
 	}
 	[[gnu::noinline]] bool scan(Blocks &out, U *sinks) {
-		auto *a = record;
 		auto *d = degree;
 		__m256i total = _mm256_setzero_si256();
 		U *que = out.prefix;
@@ -380,17 +408,20 @@ struct Graph {
 		for (U j = 0; j < n; j += 32) {
 			auto z = _mm256_load_si256((__m256i *)(d + j));
 			auto t = _mm256_and_si256(z, _mm256_set1_epi8(127));
-			auto empty = [&](int i) {
-				return _mm256_cmpeq_epi64(_mm256_load_si256((__m256i *)(a + j + i)), _mm256_setzero_si256());
-			};
-			auto two = [&](int i) { return _mm256_packs_epi32(empty(i), empty(i + 4)); };
-			auto four = [&](int i) { return _mm256_packs_epi32(two(i), two(i + 8)); };
-			auto z1 = _mm256_packs_epi16(four(0), four(16));
-			auto other = _mm256_permute2x128_si256(z1, z1, 1);
-			auto x1 = _mm256_unpacklo_epi16(z1, other);
-			auto x2 = _mm256_unpackhi_epi16(z1, other);
-			auto is_empty = _mm256_permute2x128_si256(x1, x2, 0x20);
-			z = _mm256_or_si256(z, _mm256_andnot_si256(is_empty, _mm256_set1_epi8(-128)));
+			if constexpr (!compact) {
+				auto *a = record;
+				auto empty = [&](int i) {
+					return _mm256_cmpeq_epi64(_mm256_load_si256((__m256i *)(a + j + i)), _mm256_setzero_si256());
+				};
+				auto two = [&](int i) { return _mm256_packs_epi32(empty(i), empty(i + 4)); };
+				auto four = [&](int i) { return _mm256_packs_epi32(two(i), two(i + 8)); };
+				auto z1 = _mm256_packs_epi16(four(0), four(16));
+				auto other = _mm256_permute2x128_si256(z1, z1, 1);
+				auto x1 = _mm256_unpacklo_epi16(z1, other);
+				auto x2 = _mm256_unpackhi_epi16(z1, other);
+				auto is_empty = _mm256_permute2x128_si256(x1, x2, 0x20);
+				z = _mm256_or_si256(z, _mm256_andnot_si256(is_empty, _mm256_set1_epi8(-128)));
+			}
 			total = _mm256_add_epi64(total, _mm256_sad_epu8(t, _mm256_setzero_si256()));
 			U alive = _mm256_movemask_epi8(z);
 			auto u = _mm256_add_epi8(z, _mm256_set1_epi8(127));
@@ -421,7 +452,6 @@ struct Graph {
 		U rows = 0;
 		auto *a = record;
 		auto *d = degree;
-		auto *ext = extra;
 		U *label = out.prefix + out.before;
 		for (U j = 0; j < n; j += 32) {
 			auto z = _mm256_load_si256((__m256i *)(d + j));
@@ -458,15 +488,20 @@ struct Graph {
 				count += use;
 				a[v] = pos - use;
 			};
-			push((x & mask) ^ u, true);
-			push(((x >> 20) & mask) ^ u, ((x >> 20) & base) != 0);
-			auto h = x >> 40;
-			while (h >= flag) {
-				auto k = load_edge(ext, h - flag);
-				push((k & mask) ^ u, true);
-				h = k >> 20;
+			if constexpr (compact) {
+				each(u, x, [&](U v) { push(v, true); });
+			} else {
+				push((x & mask) ^ u, true);
+				push(((x >> 20) & mask) ^ u, ((x >> 20) & base) != 0);
+				auto *ext = extra;
+				auto h = x >> 40;
+				while (h >= flag) {
+					auto k = load_edge(ext, h - flag);
+					push((k & mask) ^ u, true);
+					h = k >> 20;
+				}
+				if (h) push((h & mask) ^ u, true);
 			}
-			if (h) push((h & mask) ^ u, true);
 			deg[i] = count;
 		}
 		auto list = ::new (static_cast<void *>(rec)) U[2 * r];
@@ -482,7 +517,8 @@ struct Graph {
 				len += --deg[u] == 0;
 			}
 		}
-		out.suffix = (::new (static_cast<void *>(a)) U[2 * n + 128]) + n - len;
+		if constexpr (compact) out.suffix = a + n - out.after - len;
+		else out.suffix = (::new (static_cast<void *>(a)) U[2 * n + 128]) + n - len;
 		out.after += len;
 		for (U i = 0; i < len; i++) out.suffix[len - 1 - i] = label[list[i]];
 		if (len == r) return;
@@ -570,14 +606,19 @@ struct Graph {
 		Blocks result;
 		result.prefix = storage.take<U>(n + 64);
 		if (!scan(result, mask_bits)) return restore();
-		if (!result.before && !result.after && n == m && cycle()) {
-			result.single = true;
-			return result;
+		if constexpr (!compact) {
+			if (!result.before && !result.after && n == m && cycle()) {
+				result.single = true;
+				return result;
+			}
 		}
 		result.before = peel(result.prefix, result.before);
 		U pinned = result.after;
 		if (result.before + pinned < n) trim(result);
-		if (!result.suffix) result.suffix = (::new (static_cast<void *>(record)) U[2 * n + 128]) + n;
+		if (!result.suffix) {
+			if constexpr (compact) result.suffix = record + n - result.after;
+			else result.suffix = (::new (static_cast<void *>(record)) U[2 * n + 128]) + n;
+		}
 		U *end = result.suffix + result.after;
 		U *last = end - pinned;
 		if (pinned)
@@ -586,8 +627,10 @@ struct Graph {
 		return result;
 	}
 };
-inline std::pair<int, std::vector<int>> solve(int n, std::span<const std::pair<int, int>> edges) {
-	Graph graph(n, edges.size());
+using Graph = PackedGraph<false>;
+template <bool compact>
+inline std::pair<int, std::vector<int>> build(int n, std::span<const std::pair<int, int>> edges) {
+	PackedGraph<compact> graph(n, edges.size());
 	if (graph.dense()) {
 		U *list = graph.dense_edges(), *p = list;
 		for (auto [u, v] : edges) {
@@ -603,6 +646,10 @@ inline std::pair<int, std::vector<int>> solve(int n, std::span<const std::pair<i
 	}
 	for (; i < edges.size(); i++) graph.add_edge(edges[i].first, edges[i].second);
 	return graph.finish().ids(n);
+}
+inline std::pair<int, std::vector<int>> solve(int n, std::span<const std::pair<int, int>> edges) {
+	if (edges.size() <= std::size_t(n) / 5) return build<true>(n, edges);
+	return build<false>(n, edges);
 }
 #pragma GCC pop_options
 }
@@ -784,7 +831,8 @@ inline const char *split(const char *p, const char *end) {
 	auto mid = p + (end - p) / 2;
 	return static_cast<const char *>(std::memchr(mid, '\n', end - mid)) + 1;
 }
-[[gnu::noinline]] inline void parse(Graph &g, const char *s, const char *end) {
+template <class G>
+[[gnu::noinline]] inline void parse(G &g, const char *s, const char *end) {
 	auto middle = split(s, end);
 	auto p = s, q = middle;
 	constexpr int count = 40;
@@ -806,13 +854,13 @@ inline const char *split(const char *p, const char *end) {
 					alignas(32) U next[8];
 					block(p, q, next);
 #pragma GCC unroll 4
-					for (int h = 0; h < 8; h += 2) Graph::append(a, d, ext, used, buf[i + h], buf[i + h + 1]);
+					for (int h = 0; h < 8; h += 2) G::append(a, d, ext, used, buf[i + h], buf[i + h + 1]);
 					for (int h = 0; h < 8; h += 2) __builtin_prefetch(a + next[h], 1);
 					std::memcpy(buf + i, next, sizeof next);
 				}
 			}
 		}
-		for (int i = 0; i < 2 * count; i += 2) Graph::append(a, d, ext, used, buf[i], buf[i + 1]);
+		for (int i = 0; i < 2 * count; i += 2) G::append(a, d, ext, used, buf[i], buf[i + 1]);
 		g.spill = used;
 	}
 	while (p < middle) {
@@ -825,7 +873,8 @@ inline const char *split(const char *p, const char *end) {
 	}
 }
 
-inline Blocks solve(const char *p, const char *end, Graph &g) {
+template <class G>
+inline Blocks solve(const char *p, const char *end, G &g) {
 	if (!g.dense()) {
 		parse(g, p, end);
 		return g.finish();
@@ -946,10 +995,18 @@ struct Out {
 inline bool run(const char *p, const char *end) {
 	U n = read(p, end), m = read(p, end);
 	if (!supported(n, m) || p >= end) return false;
-	Graph graph(n, m);
-	auto groups = solve(p, end, graph);
-	Out out;
-	out.print(groups, n);
+	auto process = [&](auto &graph) {
+		auto groups = solve(p, end, graph);
+		Out out;
+		out.print(groups, n);
+	};
+	if (8 * m <= 3 * n) {
+		PackedGraph<true> graph(n, m);
+		process(graph);
+	} else {
+		Graph graph(n, m);
+		process(graph);
+	}
 	return true;
 }
 #pragma GCC pop_options

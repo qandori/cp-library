@@ -83,7 +83,8 @@ inline const char *split(const char *p, const char *end) {
 	auto mid = p + (end - p) / 2;
 	return static_cast<const char *>(std::memchr(mid, '\n', end - mid)) + 1;
 }
-[[gnu::noinline]] inline void parse(Graph &g, const char *s, const char *end) {
+template <class G>
+[[gnu::noinline]] inline void parse(G &g, const char *s, const char *end) {
 	auto middle = split(s, end);
 	auto p = s, q = middle;
 	constexpr int count = 40;
@@ -105,13 +106,13 @@ inline const char *split(const char *p, const char *end) {
 					alignas(32) U next[8];
 					block(p, q, next);
 #pragma GCC unroll 4
-					for (int h = 0; h < 8; h += 2) Graph::append(a, d, ext, used, buf[i + h], buf[i + h + 1]);
+					for (int h = 0; h < 8; h += 2) G::append(a, d, ext, used, buf[i + h], buf[i + h + 1]);
 					for (int h = 0; h < 8; h += 2) __builtin_prefetch(a + next[h], 1);
 					std::memcpy(buf + i, next, sizeof next);
 				}
 			}
 		}
-		for (int i = 0; i < 2 * count; i += 2) Graph::append(a, d, ext, used, buf[i], buf[i + 1]);
+		for (int i = 0; i < 2 * count; i += 2) G::append(a, d, ext, used, buf[i], buf[i + 1]);
 		g.spill = used;
 	}
 	while (p < middle) {
@@ -124,7 +125,8 @@ inline const char *split(const char *p, const char *end) {
 	}
 }
 
-inline Blocks solve(const char *p, const char *end, Graph &g) {
+template <class G>
+inline Blocks solve(const char *p, const char *end, G &g) {
 	if (!g.dense()) {
 		parse(g, p, end);
 		return g.finish();
@@ -245,10 +247,18 @@ struct Out {
 inline bool run(const char *p, const char *end) {
 	U n = read(p, end), m = read(p, end);
 	if (!supported(n, m) || p >= end) return false;
-	Graph graph(n, m);
-	auto groups = solve(p, end, graph);
-	Out out;
-	out.print(groups, n);
+	auto process = [&](auto &graph) {
+		auto groups = solve(p, end, graph);
+		Out out;
+		out.print(groups, n);
+	};
+	if (8 * m <= 3 * n) {
+		PackedGraph<true> graph(n, m);
+		process(graph);
+	} else {
+		Graph graph(n, m);
+		process(graph);
+	}
 	return true;
 }
 #pragma GCC pop_options

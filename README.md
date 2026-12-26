@@ -562,6 +562,7 @@
 | `tree/edge_link_cut_tree.hpp` | 辺重み・方向付きの Link Cut Tree | [使い方](docs/edge_link_cut_tree.md) |
 | `tree/top_tree.hpp` | Top Tree・辺の追加削除と木 DP | [使い方](docs/top_tree.md) |
 | `tree/offline_dynamic_forest_sum.hpp` | 動的森の連結成分和・部分木和（クエリ先読み） | [使い方](docs/offline_dynamic_forest_sum.md) |
+| `tree/offline_dynamic_tree_path.hpp` | 動的木のパス積（クエリ先読み） | [使い方](docs/offline_dynamic_tree_path.md) |
 
 ### tree/query
 
@@ -820,6 +821,7 @@
 | ファイル | 内容 | 使い方 |
 | --- | --- | --- |
 | `components/link_cut_tree_core.hpp` | Link Cut Tree の共通処理 | [使い方](docs/link_cut_tree_core.md) |
+| `components/path_rope.hpp` | 動的木のパスを表す平衡二分木 | [使い方](docs/path_rope.md) |
 | `components/static_top_tree_structure.hpp` | Static Top Tree の構造 | [使い方](docs/static_top_tree_structure.md) |
 | `components/level_ancestor.hpp` | 指定した深さの祖先 | [使い方](docs/level_ancestor.md) |
 | `components/tree_hash_core.hpp` | 木ハッシュの共通部品 | [使い方](docs/tree_hash_core.md) |

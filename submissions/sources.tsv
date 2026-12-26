@@ -45,9 +45,9 @@ double_ended_priority_queue.cpp	test/predecessor_set_priority_queue.test.cpp
 dynamic_graph_vertex_add_component_sum.cpp	test/offline_dynamic_connectivity.test.cpp
 dynamic_sequence_range_affine_range_sum.cpp	test/lazy_reversible_treap_affine.test.cpp
 dynamic_tree_subtree_add_subtree_sum.cpp	test/offline_dynamic_forest_subtree_add.test.cpp
-dynamic_tree_vertex_add_path_sum.cpp	test/link_cut_tree_sum.test.cpp
+dynamic_tree_vertex_add_path_sum.cpp	test/offline_dynamic_tree_path_sum.test.cpp
 dynamic_tree_vertex_add_subtree_sum.cpp	test/offline_dynamic_forest_sum.test.cpp
-dynamic_tree_vertex_set_path_composite.cpp	test/link_cut_tree_composite.test.cpp
+dynamic_tree_vertex_set_path_composite.cpp	test/offline_dynamic_tree_path_composite.test.cpp
 eertree.cpp	test/eertree.test.cpp
 enumerate_cliques.cpp	test/enumerate_cliques.test.cpp
 enumerate_palindromes.cpp	test/enumerate_palindromes.test.cpp

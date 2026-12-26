@@ -1,4 +1,4 @@
-#include "components/fast_io_residue_input.hpp"
+#include "components/fast_io_small.hpp"
 #include <algorithm>
 #include <cstdint>
 #include <cstdio>
@@ -16,31 +16,37 @@ static void check(const std::vector<unsigned> &values, std::size_t split, bool i
 		text += std::to_string(values[i]) + " ";
 	}
 	text += "42";
-	auto run = [&](FILE *file) {
+	auto run = [&](FILE *file, bool small) {
 		require(std::fseek(file, 1, SEEK_SET) == 0);
 		fast_io_detail::ResidueInput input(file);
 		unsigned x;
 		require(input.read(x) && x == 21);
 		std::vector<unsigned> actual(values.size(), 37);
-		read_unsigned(input, std::span(actual).first(split));
+		auto read = [&](std::span<unsigned> out) {
+			if (small) fast_io_detail::SmallInput::read(input, out);
+			else read_unsigned(input, out);
+		};
+		read(std::span(actual).first(split));
 #if CP_GCC_LINUX64
 		input.discard_read_pages();
 		input.discard_read_pages();
 #endif
 		require(std::equal(actual.begin(), actual.begin() + split, values.begin()));
 		if (split < actual.size()) require(actual[split] == 37);
-		read_unsigned(input, std::span(actual).subspan(split));
+		read(std::span(actual).subspan(split));
 		require(actual == values);
 		require(input.read(x) && x == 42 && !input.read(x));
 	};
 	FILE *file = std::tmpfile();
 	require(file && std::fwrite(text.data(), 1, text.size(), file) == text.size());
-	run(file);
+	run(file, false);
+	run(file, true);
 	std::fclose(file);
 #if defined(__linux__)
 	file = fmemopen(text.data(), text.size(), "r");
 	require(file);
-	run(file);
+	run(file, false);
+	run(file, true);
 	std::fclose(file);
 #endif
 }
@@ -90,4 +96,14 @@ int main() {
 	for (unsigned i = 0; i < values.size(); ++i) values[i] = i < 2800 ? 998244352 - i : i % 10;
 	values[25] = 12345678;
 	check(values, 3072);
+
+	for (unsigned i = 0; i < values.size(); ++i) {
+		unsigned scale = 1, length = (i % 2 ? i / 14 : i / 2) % 7;
+		while (length--) scale *= 10;
+		values[i] = scale + (i * 83191) % (9 * scale);
+	}
+	for (int split : {0, 511, 512, 513, 32768, 65991}) check(values, split);
+	check(values, 65537, true);
+	values[34473] = UINT32_MAX;
+	check(values, 65537);
 }

@@ -370,6 +370,7 @@
 | `math/binomial_prefix_sum_incremental.hpp` | 二項係数の先頭区間和（差分更新） | [使い方](docs/binomial_prefix_sum_incremental.md) |
 | `math/binomial_prefix_sum_incremental_light.hpp` | 軽量版の二項係数の先頭区間和 差分更新 | [使い方](docs/binomial_prefix_sum_incremental_light.md) |
 | `math/binomial_mod.hpp` | 任意 mod の二項係数・素数冪・合成数法 | [使い方](docs/binomial_mod.md) |
+| `math/prime_binomial_batch.hpp` | 素数を法とする二項係数の一括計算 | [使い方](docs/prime_binomial_batch.md) |
 | `math/factorial_mod.hpp` | 大きな N の階乗 mod 998244353 | [使い方](docs/factorial_mod.md) |
 | `math/factorial_mod_batch.hpp` | 階乗の一括計算 mod 998244353 | [使い方](docs/factorial_mod_batch.md) |
 | `math/factorial_mod_query.hpp` | 任意 mod の階乗クエリ・素数法と合成数法 | [使い方](docs/factorial_mod_query.md) |
@@ -801,6 +802,7 @@
 | `components/mint_simd.hpp` | modint998244353 の共通 SIMD 演算 | [使い方](docs/mint_simd.md) |
 | `components/prime_binomial_table.hpp` | 素数を法とする二項係数の前計算 | [使い方](docs/prime_binomial_table.md) |
 | `components/binomial_prime_power.hpp` | 素数冪を法とする二項係数 | [使い方](docs/binomial_prime_power.md) |
+| `components/binomial_batch_simd.hpp` | 二項係数の一括計算のための剰余演算 | [使い方](docs/binomial_batch_simd.md) |
 | `components/square_matrix_view.hpp` | 正方行列の入力と 2 項の線形結合 | [使い方](docs/square_matrix_view.md) |
 
 ### components/string
@@ -842,6 +844,7 @@
 | `components/binary_search.hpp` | 条件が切り替わる境界の二分探索 | [使い方](docs/binary_search.md) |
 | `components/fast_io.hpp` | Fast I/O | [使い方](docs/fast_io.md) |
 | `components/fast_io_residue_input.hpp` | 剰余列の一括入力 | [使い方](docs/fast_io_residue_input.md) |
+| `components/fast_io_small.hpp` | 桁数の少ない非負整数の一括入力 | [使い方](docs/fast_io_small.md) |
 | `components/fast_io_u64.hpp` | 符号なし 64 bit 整数列の一括入出力 | [使い方](docs/fast_io_u64.md) |
 | `components/fast_io_residues.hpp` | 剰余列の一括出力 | [使い方](docs/fast_io_residues.md) |
 | `components/fast_io_bulk.hpp` | 整数の一括入出力 | [使い方](docs/fast_io_bulk.md) |

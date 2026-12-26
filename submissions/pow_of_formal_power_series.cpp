@@ -963,6 +963,7 @@ struct ResidueParser {
 class ResidueInput {
 	friend struct U64Parser;
 	friend struct QueryParser;
+	friend struct SmallInput;
 	std::optional<FastInput> fallback;
 	const char *p = "", *end = p;
 	void *mapping = MAP_FAILED;

@@ -7,7 +7,7 @@ associative_array.cpp	test/flat_hash_map.test.cpp
 bell_number.cpp	test/bell_number.test.cpp
 biconnected_components.cpp	test/biconnected_components.test.cpp
 binomial_coefficient.cpp	test/binomial_mod.test.cpp
-binomial_coefficient_prime_mod.cpp	test/comb_prime_mod_light.test.cpp
+binomial_coefficient_prime_mod.cpp	test/prime_binomial_batch.test.cpp
 bipartite_edge_coloring.cpp	test/bipartite_edge_coloring.test.cpp
 bipartitematching.cpp	test/bipartite_matching.test.cpp
 bitwise_and_convolution.cpp	test/bitwise_and_convolution.test.cpp

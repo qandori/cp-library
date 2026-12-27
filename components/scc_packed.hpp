@@ -290,14 +290,15 @@ struct PackedGraph {
 			}
 		}
 		assert(r == rows);
-		auto rec = storage.take<L>(r);
-		U *deg = storage.take<U>(2 * r + 2 + m), *off = deg + r, *adj = off + r + 1;
+		auto rec = label + r + 12;
+		U *deg = rec + 2 * r, *off = deg + r, *adj = off + r + 1;
 		U total = 0;
 		for (U i = r; i < r + 12; i++) label[i] = 0;
 		for (U i = 0; i < r; i++) {
 			__builtin_prefetch(a + label[i + 12], 1);
 			U v = label[i];
-			rec[i] = a[v];
+			L x = a[v];
+			std::memcpy(rec + 2 * i, &x, sizeof x);
 			off[i] = total + 1;
 			a[v] = total += d[v] + 1;
 		}
@@ -305,7 +306,8 @@ struct PackedGraph {
 		U len = 0;
 		for (U i = 0; i < r; i++) {
 			U u = label[i];
-			L x = rec[i];
+			L x;
+			std::memcpy(&x, rec + 2 * i, sizeof x);
 			U count = 0;
 			auto push = [&](U v, bool real) {
 				U pos = U(a[v]);
@@ -330,7 +332,7 @@ struct PackedGraph {
 			}
 			deg[i] = count;
 		}
-		auto list = ::new (static_cast<void *>(rec)) U[2 * r];
+		auto list = rec;
 		for (U i = 0; i < r; i++) {
 			list[len] = i;
 			len += deg[i] == 0;
@@ -430,7 +432,7 @@ struct PackedGraph {
 		storage.next += (8 * (spill + 1) + 63) & ~std::size_t(63);
 		auto *mask_bits = storage.take<U>((n + 31) / 32);
 		Blocks result;
-		result.prefix = storage.take<U>(n + 64);
+		result.prefix = storage.take<U>(5 * n + m + 64);
 		if (!scan(result, mask_bits)) return restore();
 		if constexpr (!compact) {
 			if (!result.before && !result.after && n == m && cycle()) {

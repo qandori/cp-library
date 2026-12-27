@@ -96,6 +96,10 @@ void large_graphs() {
 	edges.back().second = 3;
 	check_large(n, edges);
 	edges.clear();
+	for (int i = 0; i < n; ++i) edges.emplace_back(i, (i + n / 2) % n);
+	for (int i = 0; i < n / 4; ++i) edges.emplace_back(i, (i + n / 2) % n);
+	check_large(n, edges);
+	edges.clear();
 	for (int i = 1; i < n; ++i) edges.emplace_back(0, i);
 	for (int j = 1; j <= 255; ++j) {
 		edges.emplace_back(j, 0);

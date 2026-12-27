@@ -70,28 +70,36 @@ template <bool exact = false> inline void block(const char *&p, const char *&q, 
 	const char *s = p, *t = q;
 	U bad = 0;
 	auto a = parse2<exact>(s, bad), b = parse2<exact>(t, bad);
-	auto v = _mm256_madd_epi16(_mm256_packus_epi32(a, b), _mm256_set1_epi32(0x12710));
 	if (bad) [[unlikely]] {
 		slow(p, q, dst);
 		return;
 	}
+	auto v = _mm256_madd_epi16(_mm256_packus_epi32(a, b), _mm256_set1_epi32(0x12710));
 	p = s;
 	q = t;
 	_mm256_store_si256((__m256i *)dst, v);
 }
 inline const char *split(const char *p, const char *end) {
+	if (p == end) return p;
 	auto mid = p + (end - p) / 2;
 	return static_cast<const char *>(std::memchr(mid, '\n', end - mid)) + 1;
 }
 template <class G>
 [[gnu::noinline]] inline void parse(G &g, const char *s, const char *end) {
 	auto middle = split(s, end);
-	auto p = s, q = middle;
-	constexpr int count = 40;
+	auto left = split(s, middle), right = split(middle, end);
+	auto p = s, q = left, r = middle, t = right;
+	constexpr int count = 56;
 	alignas(64) U buf[2 * count];
-	auto ready = [&] { return middle - p >= 8 * count + 32 && end - q >= 8 * count + 32; };
+	auto ready = [&] {
+		constexpr int need = 4 * count + 128;
+		return left - p >= need && middle - q >= need && right - r >= need && end - t >= need;
+	};
 	if (ready()) {
-		for (int j = 0; j < 2 * count; j += 8) block(p, q, buf + j);
+		for (int j = 0; j < 2 * count; j += 16) {
+			block(p, q, buf + j);
+			block(r, t, buf + j + 8);
+		}
 		auto *__restrict a = g.record;
 		auto *__restrict d = g.degree;
 		auto *__restrict ext = g.extra;
@@ -101,28 +109,33 @@ template <class G>
 			for (int j = 0; j < 2 * count; j += 16) {
 				__builtin_prefetch(p + 128);
 				__builtin_prefetch(q + 128);
-#pragma GCC unroll 2
-				for (int i = j; i < j + 16; i += 8) {
+				__builtin_prefetch(r + 128);
+				__builtin_prefetch(t + 128);
+				auto step = [&](const char *&x, const char *&y, U *slot) __attribute__((always_inline)) {
 					alignas(32) U next[8];
-					block(p, q, next);
+					block(x, y, next);
 #pragma GCC unroll 4
-					for (int h = 0; h < 8; h += 2) G::append(a, d, ext, used, buf[i + h], buf[i + h + 1]);
-					for (int h = 0; h < 8; h += 2) __builtin_prefetch(a + next[h], 1);
-					std::memcpy(buf + i, next, sizeof next);
-				}
+					for (int i = 0; i < 8; i += 2) G::append(a, d, ext, used, slot[i], slot[i + 1]);
+					for (int i = 0; i < 8; i += 2) __builtin_prefetch(a + next[i], 1);
+					std::memcpy(slot, next, sizeof next);
+				};
+				step(p, q, buf + j);
+				step(r, t, buf + j + 8);
 			}
 		}
 		for (int i = 0; i < 2 * count; i += 2) G::append(a, d, ext, used, buf[i], buf[i + 1]);
 		g.spill = used;
 	}
-	while (p < middle) {
-		U u = read(p, middle), v = read(p, middle);
-		g.add_edge(u, v);
-	}
-	while (q < end) {
-		U u = read(q, end), v = read(q, end);
-		g.add_edge(u, v);
-	}
+	auto rest = [&](const char *it, const char *last) {
+		while (it < last) {
+			U v = read(it, last), w = read(it, last);
+			g.add_edge(v, w);
+		}
+	};
+	rest(p, left);
+	rest(q, middle);
+	rest(r, right);
+	rest(t, end);
 }
 
 template <class G>
@@ -133,25 +146,30 @@ inline Blocks solve(const char *p, const char *end, G &g) {
 	}
 	U *list = g.dense_edges();
 	U len = 0;
-	const char *split = scc_io::split(p, end);
-	auto q = split;
-	while (split - p >= 32 && end - q >= 32) {
+	auto mid = split(p, end);
+	auto left = split(p, mid), right = split(mid, end);
+	auto q = left, r = mid, t = right;
+	while (left - p >= 32 && mid - q >= 32 && right - r >= 32 && end - t >= 32) {
 		block<true>(p, q, list + len);
-		len += 8;
+		block<true>(r, t, list + len + 8);
+		len += 16;
 	}
-	while (p < split) {
-		list[len++] = read(p, split);
-		list[len++] = read(p, split);
-	}
-	while (q < end) {
-		list[len++] = read(q, end);
-		list[len++] = read(q, end);
-	}
+	auto drain = [&](const char *it, const char *last) {
+		while (it < last) {
+			list[len++] = read(it, last);
+			list[len++] = read(it, last);
+		}
+	};
+	drain(p, left);
+	drain(q, mid);
+	drain(r, right);
+	drain(t, end);
 	assert(len == 2 * g.m);
 	return g.contract(list);
 }
 struct Out {
-	char buf[256 * 1024 + 64];
+	static constexpr U capacity = 128 * 1024;
+	alignas(64) char buf[capacity + 64];
 	U cnt = 0;
 	void flush() {
 		U cur = 0;
@@ -164,16 +182,17 @@ struct Out {
 		cnt = 0;
 	}
 	void num(U x, char sep) {
-		if (cnt >= 256 * 1024) flush();
+		if (cnt >= capacity) flush();
 		cnt = std::to_chars(buf + cnt, buf + cnt + 16, x).ptr - buf;
 		buf[cnt++] = sep;
 	}
 	template <bool single> void values(const U *data, U n) {
 		constexpr int width = single ? 9 : 8;
 		while (n >= 8) {
-			if (cnt + 4096 >= 256 * 1024) flush();
-			U k = std::min(n, (256 * 1024 - cnt) / width) & ~7u;
-			for (U i = 0; i < k; i += 8) {
+			if (cnt + 4096 >= capacity) flush();
+			U k = std::min(n, (capacity - cnt) / width) & ~7u;
+			char *cursor = buf + cnt;
+			for (U i = 0; i < k; i += 8, cursor += 8 * width) {
 				auto x = _mm256_loadu_si256((const __m256i *)(data + i));
 				auto hi = _mm256_srli_epi16(_mm256_mulhi_epu16(_mm256_srli_epi32(x, 4), _mm256_set1_epi16(26844)), 8);
 				auto w = _mm256_add_epi32(_mm256_slli_epi32(x, 16),
@@ -184,24 +203,24 @@ struct Out {
 					auto p = _mm256_mulhi_epu16(v, _mm256_set1_epi16(6554));
 					auto z =
 					    _mm256_sub_epi16(_mm256_slli_epi16(v, 8), _mm256_mullo_epi16(p, _mm256_set1_epi16(2559)));
-					auto zero = _mm256_xor_si256(z, _mm256_add_epi64(z, _mm256_set1_epi64x(-1)));
-					auto text =
-					    _mm256_blendv_epi8(_mm256_or_si256(z, _mm256_set1_epi8(48)), _mm256_set1_epi8(32), zero);
-					text = _mm256_or_si256(text, _mm256_set1_epi64x((0x10ull << 56) | (single ? 17 : 0)));
-					char *dst = buf + width * (i + id) + cnt;
-					auto one = [](char *dst, L q) {
-						std::memcpy(dst, &q, 8);
-						if constexpr (single) dst[8] = '\n';
-					};
+					auto zero = _mm256_add_epi64(z, _mm256_set1_epi64x(-1));
+					auto spaces = _mm256_or_si256(z, _mm256_set1_epi8(32));
+					auto text = _mm256_or_si256(spaces, _mm256_andnot_si256(zero, _mm256_set1_epi8(16)));
 					if constexpr (single) {
-						one(dst, _mm256_extract_epi64(text, 0));
-						one(dst + width, _mm256_extract_epi64(text, 1));
-						one(dst + 4 * width, _mm256_extract_epi64(text, 2));
-						one(dst + 5 * width, _mm256_extract_epi64(text, 3));
-					} else {
-						_mm_storeu_si128((__m128i *)dst, _mm256_castsi256_si128(text));
-						_mm_storeu_si128((__m128i *)(dst + 4 * width), _mm256_extracti128_si256(text, 1));
+						const auto order = _mm256_setr_epi8(2, 3, 4, 5, 6, 7, -1, 8, 9, 10, 11, 12, 13, 14, 15, -1,
+						    2, 3, 4, 5, 6, 7, -1, 8, 9, 10, 11, 12, 13, 14, 15, -1);
+						const auto pattern = _mm256_setr_epi8(0, 0, 0, 0, 0, 16, 10, 17, 0, 0, 0, 0, 0, 0, 16, 10,
+						    0, 0, 0, 0, 0, 16, 10, 17, 0, 0, 0, 0, 0, 0, 16, 10);
+						text = _mm256_or_si256(_mm256_shuffle_epi8(text, order), pattern);
+					} else text = _mm256_or_si256(text, _mm256_set1_epi64x(0x10ull << 56));
+					char *dst = cursor + width * id;
+					if constexpr (single) {
+						std::memcpy(dst, "1 ", 2);
+						std::memcpy(dst + 4 * width, "1 ", 2);
+						dst += 2;
 					}
+					_mm_storeu_si128((__m128i *)dst, _mm256_castsi256_si128(text));
+					_mm_storeu_si128((__m128i *)(dst + 4 * width), _mm256_extracti128_si256(text, 1));
 				};
 				put(_mm256_unpacklo_epi16(a, b), 0);
 				put(_mm256_unpackhi_epi16(a, b), 2);
@@ -211,7 +230,7 @@ struct Out {
 			data += k;
 		}
 		if constexpr (!single) {
-			if (cnt >= 256 * 1024) flush();
+			if (cnt >= capacity) flush();
 			if (n) buf[cnt++] = ' ';
 			if (!n) {
 				buf[cnt++] = '\n';

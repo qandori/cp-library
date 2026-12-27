@@ -246,7 +246,8 @@ struct Blocks {
 	U *prefix = nullptr, *suffix = nullptr;
 	U before = 0, after = 0;
 	std::vector<U> middle, offset;
-	bool single = false;
+	bool single = false, pairs = false;
+	U rows = 0;
 	U size() const { return single ? 1 : before + after + (offset.empty() ? 0 : U(offset.size() - 1)); }
 	void assign(U r, const std::vector<std::pair<int, int>> &edges) {
 		auto [count, id] = scc_detail::ids(r, edges);
@@ -258,11 +259,15 @@ struct Blocks {
 	}
 	std::pair<int, std::vector<int>> ids(std::size_t n) const {
 		std::vector<int> id(n);
-		if (single) return {1, std::move(id)};
+		if (size() == 1) return {1, std::move(id)};
 		U count = 0;
 		for (U i = 0; i < before; i++) id[prefix[i]] = count++;
-		for (U i = 1; i < offset.size(); i++, count++) {
-			for (U j = offset[i - 1]; j < offset[i]; j++) id[middle[j]] = count;
+		if (pairs) {
+			for (U i = 0; i < middle.size(); i += 2) id[middle[i]] = id[middle[i + 1]] = count++;
+		} else {
+			for (U i = 1; i < offset.size(); i++, count++) {
+				for (U j = offset[i - 1]; j < offset[i]; j++) id[middle[j]] = count;
+			}
 		}
 		for (U i = 0; i < after; i++) id[suffix[i]] = count++;
 		return {count, std::move(id)};
@@ -271,6 +276,11 @@ struct Blocks {
 		Parts result;
 		auto [count, id] = ids(n);
 		result.id = std::move(id);
+		if (!prefix) {
+			result.offset.assign(offset.begin(), offset.end());
+			result.vertices.assign(middle.begin(), middle.end());
+			return result;
+		}
 		result.offset.resize(count + 1);
 		result.vertices.resize(n);
 		result.offset[count] = n;
@@ -280,15 +290,27 @@ struct Blocks {
 		}
 		if (before) std::copy_n(prefix, before, result.vertices.begin());
 		if (after) std::copy_n(suffix, after, result.vertices.end() - after);
+		if (U(count) == n) {
+			std::copy(middle.begin(), middle.end(), result.vertices.begin() + before);
+			for (U i = 0; i < n; ++i) result.offset[i] = i;
+			return result;
+		}
+		U k = count - before - after;
 		for (U i = 0; i < before; ++i) result.offset[i] = i;
 		for (U i = 0; i < after; ++i) result.offset[count - after + i] = n - after + i;
-		U k = count - before - after;
-		if (k == middle.size()) {
+		if (pairs) {
 			std::copy(middle.begin(), middle.end(), result.vertices.begin() + before);
-			for (U i = 0; i < k; ++i) result.offset[before + i] = before + i;
+			for (U i = 0; i < k; ++i) result.offset[before + i] = before + 2 * i;
 			return result;
 		}
 		for (U i = 0; i < k; ++i) result.offset[before + i] = before + offset[i + 1];
+		if (rows && rows * 2 < n) {
+			for (U i = before + rows; i-- > before;) {
+				U v = prefix[i], group = result.id[v];
+				if (group < before + k) result.vertices[--result.offset[group]] = v;
+			}
+			return result;
+		}
 		for (U v = n; v--;) {
 			U group = result.id[v];
 			if (group - before < k) result.vertices[--result.offset[group]] = v;
@@ -426,27 +448,34 @@ struct PackedGraph {
 			auto *__restrict d = degree;
 			auto *__restrict ext = extra;
 			L tail = t;
-			U more[512];
+			constexpr U ahead = 16;
+			L more[512];
 			auto visit = [&](U v) {
 				q[tail] = v;
 				asm("subb $1,%1\n\tadcq $0,%0" : "+r"(tail), "+m"(d[v])::"cc");
 			};
 			for (U j = 0; j < tail;) {
+				if (tail - j < ahead) {
+					U u = q[j++];
+					each(u, a[u], visit);
+					continue;
+				}
 				U end = std::min<L>(j + 512, tail);
 				U cnt = 0;
+				if (end + ahead > tail) std::fill(q + tail, q + end + ahead, 0u);
+#pragma GCC unroll 4
 				for (; j < end; j++) {
-					if (j + 32 < tail) __builtin_prefetch(a + q[j + 32]);
+					__builtin_prefetch(a + q[j + ahead]);
 					U u = q[j];
 					L x = a[u];
 					visit((x & mask) ^ u);
 					visit(((x >> 20) & mask) ^ u);
-					auto h = x >> 40;
-					more[cnt] = u;
-					cnt += h != 0;
+					more[cnt] = (x & ~L(mask)) | u;
+					cnt += (x >> 40) != 0;
 				}
 				for (U i = 0; i < cnt; i++) {
-					U u = more[i];
-					L h = a[u] >> 40;
+					U u = more[i] & mask;
+					L h = more[i] >> 40;
 					while (h >= flag) [[unlikely]] {
 						auto k = load_edge(ext, h - flag);
 						visit((k & mask) ^ u);
@@ -537,6 +566,7 @@ struct PackedGraph {
 			}
 		}
 		assert(r == rows);
+		out.rows = rows;
 		auto rec = label + r + 12;
 		U *deg = rec + 2 * r, *off = deg + r, *adj = off + r + 1;
 		U total = 0;
@@ -612,6 +642,7 @@ struct PackedGraph {
 				} while (v != i);
 				out.offset.push_back(out.middle.size());
 			}
+		out.pairs = out.middle.size() == 2 * (out.offset.size() - 1);
 	}
 	[[gnu::noinline]] bool single_cycle() {
 		auto *a = record;

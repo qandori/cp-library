@@ -129,6 +129,15 @@ void large_graphs() {
 		edges.emplace_back(v + 3, v + 4);
 	}
 	check_large(n, edges);
+	edges.clear();
+	for (int i = 0; i + 7 < n; i += 8) {
+		edges.emplace_back(i, i + 1);
+		edges.emplace_back(i + 1, i);
+		edges.emplace_back(i, i + 2);
+		edges.emplace_back(i + 2, i + 3);
+		for (int j = 4; j < 8; ++j) edges.emplace_back(i + j, i + 1);
+	}
+	check_large(n, edges);
 }
 
 int main() {

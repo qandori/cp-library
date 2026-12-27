@@ -57,7 +57,7 @@ template <bool exact> inline __m256i parse2(const char *&p, U &bad) {
 	U v = exact ? m & _blsmsk_u32(_pdep_u32(8, m)) : m & ((1u << 28) - 1);
 	U k = idx(v);
 	bad |= table.key[k] ^ v;
-	p += 32 - std::countl_zero(v);
+	p += 32u - std::countl_zero(v);
 	auto y = _mm256_permutevar8x32_epi32(x, _mm256_load_si256((const __m256i *)table.c[k].perm));
 	auto dig = _mm256_shuffle_epi8(y, _mm256_load_si256((const __m256i *)table.c[k].order));
 	return _mm256_madd_epi16(_mm256_maddubs_epi16(dig, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x10064));
@@ -254,10 +254,15 @@ struct Out {
 		}
 		num(v.size(), '\n');
 		values<true>(v.prefix, v.before);
-		for (U i = 1; i < v.offset.size(); i++) {
-			U j = v.offset[i - 1], k = v.offset[i];
-			num(k - j, ' ');
-			values<false>(v.middle.data() + j, k - j);
+		for (U i = 1; i < v.offset.size();) {
+			U j = v.offset[i - 1], k = v.offset[i++];
+			if (k - j == 1) {
+				while (i < v.offset.size() && v.offset[i] == k + 1) ++i, ++k;
+				values<true>(v.middle.data() + j, k - j);
+			} else {
+				num(k - j, ' ');
+				values<false>(v.middle.data() + j, k - j);
+			}
 		}
 		values<true>(v.suffix, v.after);
 		flush();

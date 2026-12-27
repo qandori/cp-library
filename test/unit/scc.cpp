@@ -96,6 +96,18 @@ void large_graphs() {
 	edges.back().second = 3;
 	check_large(n, edges);
 	edges.clear();
+	for (int i = 0; i < n; ++i) edges.emplace_back(i, i);
+	for (int i = 0; i < n / 2; i += 2) std::swap(edges[i].second, edges[n - 1 - i].second);
+	check_large(n, edges);
+	edges.clear();
+	auto vertex = [](int i) { return i % 2 ? n - 1 - i / 2 : i / 2; };
+	edges.emplace_back(0, 0);
+	edges.emplace_back(vertex(n - 1), vertex(n - 1));
+	for (int i = 1; i < n; ++i) edges.emplace_back(vertex(i), vertex(i - 1));
+	check_large(n, edges);
+	for (int i = 3; i < n; i += 4) edges.emplace_back(vertex(i - 3), vertex(i));
+	check_large(n, edges);
+	edges.clear();
 	for (int i = 0; i < n; ++i) edges.emplace_back(i, (i + n / 2) % n);
 	for (int i = 0; i < n / 4; ++i) edges.emplace_back(i, (i + n / 2) % n);
 	check_large(n, edges);

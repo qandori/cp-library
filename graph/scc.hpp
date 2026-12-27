@@ -68,15 +68,28 @@ class SCCGraph {
 		return result;
 	}
 	Components decomposition() const {
-		auto [count, id] = scc_ids();
+#if CP_GCC_LINUX64
+		if (scc_detail::packed::suitable(n_, edges_))
+			return scc_detail::packed::with_blocks(n_, edges_, [this](const scc_detail::packed::Blocks &b) {
+				return b.decompose<Components>(n_);
+			});
+#endif
+		auto [count, id] = scc_detail::ids(n_, edges_);
 		Components result;
 		result.id = std::move(id);
 		result.offset.resize(std::size_t(count) + 1);
-		for (int x : result.id) ++result.offset[x + 1];
-		for (int i = 0; i < count; ++i) result.offset[i + 1] += result.offset[i];
 		result.vertices.resize(n_);
-		auto cursor = result.offset;
-		for (int v = 0; v < n_; ++v) result.vertices[cursor[result.id[v]]++] = v;
+		result.offset[count] = n_;
+		if (count == n_) {
+			for (int i = 0; i < count; ++i) result.offset[i] = i;
+			for (int v = 0; v < n_; ++v) result.vertices[result.id[v]] = v;
+		} else if (count == 1) {
+			for (int v = 0; v < n_; ++v) result.vertices[v] = v;
+		} else {
+			for (int x : result.id) ++result.offset[x];
+			for (int i = 1; i < count; ++i) result.offset[i] += result.offset[i - 1];
+			for (int v = n_; v--;) result.vertices[--result.offset[result.id[v]]] = v;
+		}
 		return result;
 	}
 	std::vector<std::vector<int>> scc() const {

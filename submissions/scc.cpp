@@ -248,16 +248,13 @@ struct Blocks {
 	std::vector<U> middle, offset;
 	bool single = false;
 	U size() const { return single ? 1 : before + after + (offset.empty() ? 0 : U(offset.size() - 1)); }
-	template <class Label>
-	void assign(U r, const std::vector<std::pair<int, int>> &edges, Label label, bool reverse) {
+	void assign(U r, const std::vector<std::pair<int, int>> &edges) {
 		auto [count, id] = scc_detail::ids(r, edges);
 		offset.resize(count + 1);
 		middle.resize(r);
-		if (reverse)
-			for (auto &v : id) v = count - 1 - v;
 		for (int v : id) offset[v]++;
 		for (int i = 1; i <= count; i++) offset[i] += offset[i - 1];
-		for (U i = r; i--;) middle[--offset[id[i]]] = label(i);
+		for (U i = r; i--;) middle[--offset[id[i]]] = i;
 	}
 	std::pair<int, std::vector<int>> ids(std::size_t n) const {
 		std::vector<int> id(n);
@@ -270,10 +267,86 @@ struct Blocks {
 		for (U i = 0; i < after; i++) id[suffix[i]] = count++;
 		return {count, std::move(id)};
 	}
+	template <class Parts> Parts decompose(U n) const {
+		Parts result;
+		auto [count, id] = ids(n);
+		result.id = std::move(id);
+		result.offset.resize(count + 1);
+		result.vertices.resize(n);
+		result.offset[count] = n;
+		if (count == 1) {
+			for (U v = 0; v < n; ++v) result.vertices[v] = v;
+			return result;
+		}
+		if (before) std::copy_n(prefix, before, result.vertices.begin());
+		if (after) std::copy_n(suffix, after, result.vertices.end() - after);
+		for (U i = 0; i < before; ++i) result.offset[i] = i;
+		for (U i = 0; i < after; ++i) result.offset[count - after + i] = n - after + i;
+		U k = count - before - after;
+		if (k == middle.size()) {
+			std::copy(middle.begin(), middle.end(), result.vertices.begin() + before);
+			for (U i = 0; i < k; ++i) result.offset[before + i] = before + i;
+			return result;
+		}
+		for (U i = 0; i < k; ++i) result.offset[before + i] = before + offset[i + 1];
+		for (U v = n; v--;) {
+			U group = result.id[v];
+			if (group - before < k) result.vertices[--result.offset[group]] = v;
+		}
+		return result;
+	}
 };
 #pragma GCC push_options
 _Pragma("GCC target(\"avx2,popcnt\")")
 #pragma GCC optimize("O3")
+inline void residual(Blocks &out, U r, U live, U *order, U *active, const U *label, const U *off, U *adj) {
+	auto *saved = active + r;
+	auto *path = out.suffix - live;
+	for (U i = 0; i < r; i++) order[i] = order[i] ? ~0u : r;
+	out.middle.resize(live);
+	out.offset.reserve(live + 1);
+	out.offset.push_back(0);
+	U count = 0, depth = 0, pos = 0;
+	auto enter = [&](U v) {
+		order[v] = count;
+		active[count++] = v;
+	};
+	for (U i = 0; i < r; i++) {
+		if (order[i] != ~0u) continue;
+		U v = i, j = off[v], low = count;
+		enter(v);
+		for (;;) {
+			U end = off[v + 1];
+			for (; j < end; ++j) {
+				U w = adj[j];
+				if (order[w] == ~0u) break;
+				low = std::min(low, order[w]);
+			}
+			if (j < end) {
+				saved[depth] = low;
+				path[depth++] = j;
+				std::swap(v, adj[j]);
+				j = off[v];
+				low = count;
+				enter(v);
+				continue;
+			}
+			if (low == order[v]) {
+				do {
+					U w = active[--count];
+					order[w] = r;
+					out.middle[pos++] = label[w];
+				} while (count > low);
+				out.offset.push_back(pos);
+			}
+			if (!depth) break;
+			low = std::min(low, saved[--depth]);
+			j = path[depth];
+			v = adj[j++];
+		}
+	}
+	assert(pos == live);
+}
 template <bool compact>
 struct PackedGraph {
 	using Record = std::conditional_t<compact, U, L>;
@@ -444,7 +517,7 @@ struct PackedGraph {
 		for (U i = 0; i < n; i++)
 			if (record[i]) each(i, record[i], [&](U v) { edges.emplace_back(i, v); });
 		Blocks out;
-		out.assign(n, edges, [](U v) { return v; }, false);
+		out.assign(n, edges);
 		return out;
 	}
 	[[gnu::noinline]] void trim(Blocks &out) {
@@ -477,6 +550,7 @@ struct PackedGraph {
 			a[v] = total += d[v] + 1;
 		}
 		off[r] = total + 1;
+		auto *list = rec;
 		U len = 0;
 		for (U i = 0; i < r; i++) {
 			U u = label[i];
@@ -505,11 +579,8 @@ struct PackedGraph {
 				if (h) push((h & mask) ^ u, true);
 			}
 			deg[i] = count;
-		}
-		auto list = rec;
-		for (U i = 0; i < r; i++) {
 			list[len] = i;
-			len += deg[i] == 0;
+			len += count == 0;
 		}
 		for (U i = 0; i < len; i++) {
 			U v = list[i];
@@ -523,24 +594,26 @@ struct PackedGraph {
 		else out.suffix = (::new (static_cast<void *>(a)) U[2 * n + 128]) + n - len;
 		out.after += len;
 		for (U i = 0; i < len; i++) out.suffix[len - 1 - i] = label[list[i]];
-		if (len == r) return;
-		std::vector<std::pair<int, int>> edges;
-		U live = 0;
-		auto number = list + r;
-		for (U i = 0; i < r; i++)
-			if (deg[i]) {
-				list[live] = i;
-				number[i] = live++;
-			}
-		edges.reserve(2 * live);
-		for (U i = 0; i < live; i++) {
-			U v = list[i];
-			for (U j = off[v]; j < off[v + 1]; j++) edges.emplace_back(i, number[adj[j]]);
-		}
-
-		out.assign(live, edges, [&](U i) { return label[list[i]]; }, true);
+		if (len < r) residual(out, r, r - len, deg, list, label, off, adj);
 	}
-	[[gnu::noinline]] bool cycle() {
+	[[gnu::noinline]] void split_cycles(Blocks &out) {
+		out.middle.reserve(n);
+		out.offset.push_back(0);
+		for (U i = 0; i < n; i++)
+			if (record[i]) {
+				if (!(record[i] & mask)) {
+					out.prefix[out.before++] = i;
+					continue;
+				}
+				U v = i;
+				do {
+					out.middle.push_back(v);
+					v ^= std::exchange(record[v], 0) & mask;
+				} while (v != i);
+				out.offset.push_back(out.middle.size());
+			}
+	}
+	[[gnu::noinline]] bool single_cycle() {
 		auto *a = record;
 		constexpr U cut = 256;
 		if (n < cut) return false;
@@ -609,8 +682,9 @@ struct PackedGraph {
 		result.prefix = storage.take<U>(5 * n + m + 64);
 		if (!scan(result, mask_bits)) return restore();
 		if constexpr (!compact) {
-			if (!result.before && !result.after && n == m && cycle()) {
-				result.single = true;
+			if (!result.before && !result.after && n == m) {
+				if (single_cycle()) result.single = true;
+				else split_cycles(result);
 				return result;
 			}
 		}
@@ -630,8 +704,8 @@ struct PackedGraph {
 	}
 };
 using Graph = PackedGraph<false>;
-template <bool compact>
-inline std::pair<int, std::vector<int>> build(int n, std::span<const std::pair<int, int>> edges) {
+template <bool compact, class F>
+inline auto build(int n, std::span<const std::pair<int, int>> edges, F consume) {
 	PackedGraph<compact> graph(n, edges.size());
 	if (graph.dense()) {
 		U *list = graph.dense_edges(), *p = list;
@@ -639,7 +713,7 @@ inline std::pair<int, std::vector<int>> build(int n, std::span<const std::pair<i
 			*p++ = u;
 			*p++ = v;
 		}
-		return graph.contract(list).ids(n);
+		return consume(graph.contract(list));
 	}
 	U i = 0;
 	for (; i + 32 < edges.size(); i++) {
@@ -647,11 +721,14 @@ inline std::pair<int, std::vector<int>> build(int n, std::span<const std::pair<i
 		graph.add_edge(edges[i].first, edges[i].second);
 	}
 	for (; i < edges.size(); i++) graph.add_edge(edges[i].first, edges[i].second);
-	return graph.finish().ids(n);
+	return consume(graph.finish());
+}
+template <class F> inline auto with_blocks(int n, std::span<const std::pair<int, int>> edges, F consume) {
+	if (edges.size() <= std::size_t(n) / 5) return build<true>(n, edges, consume);
+	return build<false>(n, edges, consume);
 }
 inline std::pair<int, std::vector<int>> solve(int n, std::span<const std::pair<int, int>> edges) {
-	if (edges.size() <= std::size_t(n) / 5) return build<true>(n, edges);
-	return build<false>(n, edges);
+	return with_blocks(n, edges, [n](const Blocks &b) { return b.ids(n); });
 }
 #pragma GCC pop_options
 }
@@ -724,15 +801,28 @@ class SCCGraph {
 		return result;
 	}
 	Components decomposition() const {
-		auto [count, id] = scc_ids();
+#if CP_GCC_LINUX64
+		if (scc_detail::packed::suitable(n_, edges_))
+			return scc_detail::packed::with_blocks(n_, edges_, [this](const scc_detail::packed::Blocks &b) {
+				return b.decompose<Components>(n_);
+			});
+#endif
+		auto [count, id] = scc_detail::ids(n_, edges_);
 		Components result;
 		result.id = std::move(id);
 		result.offset.resize(std::size_t(count) + 1);
-		for (int x : result.id) ++result.offset[x + 1];
-		for (int i = 0; i < count; ++i) result.offset[i + 1] += result.offset[i];
 		result.vertices.resize(n_);
-		auto cursor = result.offset;
-		for (int v = 0; v < n_; ++v) result.vertices[cursor[result.id[v]]++] = v;
+		result.offset[count] = n_;
+		if (count == n_) {
+			for (int i = 0; i < count; ++i) result.offset[i] = i;
+			for (int v = 0; v < n_; ++v) result.vertices[result.id[v]] = v;
+		} else if (count == 1) {
+			for (int v = 0; v < n_; ++v) result.vertices[v] = v;
+		} else {
+			for (int x : result.id) ++result.offset[x];
+			for (int i = 1; i < count; ++i) result.offset[i] += result.offset[i - 1];
+			for (int v = n_; v--;) result.vertices[--result.offset[result.id[v]]] = v;
+		}
 		return result;
 	}
 	std::vector<std::vector<int>> scc() const {
@@ -807,7 +897,7 @@ template <bool exact> inline __m256i parse2(const char *&p, U &bad) {
 	U v = exact ? m & _blsmsk_u32(_pdep_u32(8, m)) : m & ((1u << 28) - 1);
 	U k = idx(v);
 	bad |= table.key[k] ^ v;
-	p += 32 - std::countl_zero(v);
+	p += 32u - std::countl_zero(v);
 	auto y = _mm256_permutevar8x32_epi32(x, _mm256_load_si256((const __m256i *)table.c[k].perm));
 	auto dig = _mm256_shuffle_epi8(y, _mm256_load_si256((const __m256i *)table.c[k].order));
 	return _mm256_madd_epi16(_mm256_maddubs_epi16(dig, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x10064));
@@ -1004,10 +1094,15 @@ struct Out {
 		}
 		num(v.size(), '\n');
 		values<true>(v.prefix, v.before);
-		for (U i = 1; i < v.offset.size(); i++) {
-			U j = v.offset[i - 1], k = v.offset[i];
-			num(k - j, ' ');
-			values<false>(v.middle.data() + j, k - j);
+		for (U i = 1; i < v.offset.size();) {
+			U j = v.offset[i - 1], k = v.offset[i++];
+			if (k - j == 1) {
+				while (i < v.offset.size() && v.offset[i] == k + 1) ++i, ++k;
+				values<true>(v.middle.data() + j, k - j);
+			} else {
+				num(k - j, ' ');
+				values<false>(v.middle.data() + j, k - j);
+			}
 		}
 		values<true>(v.suffix, v.after);
 		flush();

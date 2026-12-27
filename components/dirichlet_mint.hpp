@@ -59,6 +59,11 @@ class Products {
 	static V fold(V a) {
 		return _mm256_min_epu32(a, _mm256_sub_epi32(a, _mm256_set1_epi64x(multiple)));
 	}
+	static W horizontal(V z) {
+		auto x = _mm_add_epi64(_mm256_castsi256_si128(z), _mm256_extracti128_si256(z, 1));
+		auto t = _mm_min_epu32(x, _mm_sub_epi32(x, _mm_set1_epi64x(multiple)));
+		return fold(W(_mm_cvtsi128_si64(_mm_add_epi64(t, _mm_shuffle_epi32(t, 78)))));
+	}
 	static V gather(const Entry *x, const Entry *y) {
 		auto read = [](const Entry *p) { return _mm_load_si128(reinterpret_cast<const __m128i *>(p)); };
 		return _mm256_inserti128_si256(_mm256_castsi128_si256(read(x)), read(y), 1);
@@ -71,8 +76,8 @@ class Products {
 		return _mm256_add_epi64(_mm256_mul_epu32(x, u), _mm256_mul_epu32(y, v));
 	}
 	template<bool small, bool reduce>
-	[[gnu::always_inline]] static inline void accumulate(int a, int l, int r, W num, const W *__restrict w, const W *__restrict inverse,
-		W *__restrict mid, std::uintptr_t origin) {
+	[[gnu::always_inline]] static inline void accumulate(int a, int l, int r, W num, const W *__restrict w,
+		const W *__restrict inverse, W *__restrict mid, std::uintptr_t origin) {
 		W x = w[a];
 		auto offset = [&](int i) __attribute__((always_inline)) {
 			U index = small ? U(quotient(num, inverse[i])) : U(a * i);
@@ -114,83 +119,95 @@ class Products {
 		if constexpr (small) {
 			if (l + 3 <= r) {
 				auto cur = locate(l);
-				if (l + 11 <= r) {
-					const W *ip = inverse + l, *wp = w + l;
-					W *mp = mid + l;
-					int limit = l + ((r - l - 3) / 8) * 8;
-					const W *end = inverse + limit;
-					Slots next;
-					asm(R"(
+				const W *ip = inverse + l, *wp = w + l;
+				W *mp = mid + l;
+				int turns = (r - l + 1) >> 2;
+				Slots next;
+				asm(R"(
 	{|.att_syntax noprefix}
 	.macro dirprod%= x, a0, a1, a2, a3, b0, b1, b2, b3, c0, c1, c2, c3
 	vmovdqu \x(%[v]), %%ymm0
 	vmovdqa (%[origin],\a0), %%xmm2
+	mulx \x+32(%[iv]), \b0, \b0
 	vmovdqa (%[origin],\a1), %%xmm3
 	vinserti128 $1, (%[origin],\a2), %%ymm2, %%ymm2
+	vpsrlq $32, %%ymm0, %%ymm1
 	vinserti128 $1, (%[origin],\a3), %%ymm3, %%ymm3
-	mulx \x+32(%[iv]), \b0, \b0
-	vpshufd $245, %%ymm0, %%ymm1
 	vpmuludq %[g], %%ymm0, %%ymm4
-	vpmuludq %[f], %%ymm1, %%ymm5
 	mulx \x+40(%[iv]), \b1, \b1
+	vpmuludq %[f], %%ymm1, %%ymm5
 	vpunpcklqdq %%ymm3, %%ymm2, %%ymm6
 	vpunpckhqdq %%ymm3, %%ymm2, %%ymm2
-	vpshufd $245, %%ymm6, %%ymm7
 	mulx \x+48(%[iv]), \b2, \b2
+	vpaddd %[sub], %%ymm2, %%ymm10
+	vpsrlq $32, %%ymm6, %%ymm7
 	vpaddq %%ymm5, %%ymm4, %%ymm4
 	vpmuludq %[f], %%ymm6, %%ymm8
-	vpmuludq %%ymm6, %%ymm0, %%ymm0
 	mulx \x+56(%[iv]), \b3, \b3
-	vpaddq %%ymm4, %%ymm2, %%ymm2
+	vpminud %%ymm10, %%ymm2, %%ymm2
+	vpmuludq %%ymm6, %%ymm0, %%ymm0
 	vpmuludq %[g], %%ymm7, %%ymm9
-	vpmuludq %%ymm7, %%ymm1, %%ymm1
 	shll $4, \c0
-	vpaddd %[sub], %%ymm2, %%ymm3
+	vpaddq %%ymm4, %%ymm2, %%ymm2
+	vmovq %%xmm2, 8(%[origin],\a0)
+	vpextrq $1, %%xmm2, 8(%[origin],\a1)
+	vextracti128 $1, %%ymm2, %%xmm5
+	vmovq %%xmm5, 8(%[origin],\a2)
+	vpextrq $1, %%xmm5, 8(%[origin],\a3)
+	vpmuludq %%ymm7, %%ymm1, %%ymm1
 	vpaddq \x(%[mid]), %%ymm8, %%ymm8
 	shll $4, \c1
-	vpminud %%ymm3, %%ymm2, %%ymm2
 	vpaddq %%ymm0, %%ymm1, %%ymm1
 	shll $4, \c2
 	vpaddq %%ymm9, %%ymm8, %%ymm8
-	vpunpcklqdq %%ymm2, %%ymm6, %%ymm3
 	shll $4, \c3
-	vpunpckhqdq %%ymm2, %%ymm6, %%ymm2
 	vpaddq %%ymm1, %[sum], %[sum]
 	.if %c[fold]
 	vpaddd %[sub], %%ymm8, %%ymm9
 	vpminud %%ymm9, %%ymm8, %%ymm8
 	.endif
-	vmovdqa %%xmm3, (%[origin],\a0)
-	vextracti128 $1, %%ymm3, (%[origin],\a2)
-	vmovdqa %%xmm2, (%[origin],\a1)
-	vextracti128 $1, %%ymm2, (%[origin],\a3)
 	vmovdqu %%ymm8, \x(%[mid])
 	.endm
-	.p2align 5
+	subl $4, %k[end]
+	jb 2f
+	.p2align 6
 1:
 	dirprod%= 0, %[p0], %[p1], %[p2], %[p3], %[q0], %[q1], %[q2], %[q3], %k[q0], %k[q1], %k[q2], %k[q3]
 	dirprod%= 32, %[q0], %[q1], %[q2], %[q3], %[p0], %[p1], %[p2], %[p3], %k[p0], %k[p1], %k[p2], %k[p3]
+	dirprod%= 64, %[p0], %[p1], %[p2], %[p3], %[q0], %[q1], %[q2], %[q3], %k[q0], %k[q1], %k[q2], %k[q3]
+	dirprod%= 96, %[q0], %[q1], %[q2], %[q3], %[p0], %[p1], %[p2], %[p3], %k[p0], %k[p1], %k[p2], %k[p3]
 	vpaddd %[sub], %[sum], %%ymm9
 	vpminud %%ymm9, %[sum], %[sum]
-	addq $64, %[iv]
-	addq $64, %[v]
-	addq $64, %[mid]
-	cmpq %[end], %[iv]
-	jne 1b
+	addq $128, %[iv]
+	addq $128, %[v]
+	addq $128, %[mid]
+	subl $4, %k[end]
+	jae 1b
+2:
+	addl $4, %k[end]
+	jz 3f
+	dirprod%= 0, %[p0], %[p1], %[p2], %[p3], %[q0], %[q1], %[q2], %[q3], %k[q0], %k[q1], %k[q2], %k[q3]
+	cmpl $1, %k[end]
+	je 4f
+	dirprod%= 32, %[q0], %[q1], %[q2], %[q3], %[p0], %[p1], %[p2], %[p3], %k[p0], %k[p1], %k[p2], %k[p3]
+	cmpl $2, %k[end]
+	je 4f
+	dirprod%= 64, %[p0], %[p1], %[p2], %[p3], %[q0], %[q1], %[q2], %[q3], %k[q0], %k[q1], %k[q2], %k[q3]
+4:
+	vpaddd %[sub], %[sum], %%ymm9
+	vpminud %%ymm9, %[sum], %[sum]
+3:
 	.purgem dirprod%=
 	{|.intel_syntax noprefix}
 )"
-						: [q0] "=&r"(next.a), [q1] "=&r"(next.b), [q2] "=&r"(next.c), [q3] "=&r"(next.d),
-						  [p0] "+&r"(cur.a), [p1] "+&r"(cur.b), [p2] "+&r"(cur.c), [p3] "+&r"(cur.d),
-						  [iv] "+&r"(ip), [v] "+&r"(wp), [mid] "+&r"(mp), [sum] "+&x"(sum)
-						: "d"(num), [origin] "r"(origin), [end] "r"(end),
-						  [f] "x"(f), [g] "x"(g), [sub] "x"(_mm256_set1_epi64x(-W(multiple))),
-						  [fold] "i"(int(reduce))
-						: "cc", "memory", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9");
-					l = limit;
-				}
-				batch.template operator()<true>(l, cur);
-				l += 4;
+					: [end] "+&r"(turns), [q0] "=&r"(next.a), [q1] "=&r"(next.b), [q2] "=&r"(next.c), [q3] "=&r"(next.d),
+					  [p0] "+&r"(cur.a), [p1] "+&r"(cur.b), [p2] "+&r"(cur.c), [p3] "+&r"(cur.d),
+					  [iv] "+&r"(ip), [v] "+&r"(wp), [mid] "+&r"(mp), [sum] "+&x"(sum)
+					: "d"(num), [origin] "r"(origin),
+					  [f] "x"(f), [g] "x"(g), [sub] "x"(_mm256_set1_epi64x(-W(multiple))),
+					  [fold] "i"(int(reduce))
+					: "cc", "memory", "ymm0", "ymm1", "ymm2", "ymm3", "ymm4", "ymm5", "ymm6", "ymm7", "ymm8", "ymm9", "ymm10");
+				l += (r - l + 1) & ~3;
 			}
 		} else
 #endif
@@ -203,15 +220,14 @@ class Products {
 			}
 		}
 		for (; l + 3 <= r; l += 4) batch.template operator()<true>(l, locate(l));
-		alignas(32) W s[4];
-		_mm256_store_si256(reinterpret_cast<V *>(s), sum);
-		W acc = fold(fold(s[0] + s[1]) + fold(s[2] + s[3]));
-		for (; l <= r; ++l) acc = fold(acc + scalar(l));
-		mid[a] = fold(fold(mid[a]) + acc);
+		W extra = 0;
+#pragma GCC unroll 3
+		for (; l <= r; ++l) extra += scalar(l);
+		mid[a] = fold(fold(mid[a]) + fold(horizontal(sum) + extra));
 	}
 
 	static void dense(int m, W *w, W *sums, Table &g, mint unit) {
-		constexpr int block = 4096;
+		constexpr int block = 16384;
 		w[1] = pair(U(w[1]), norm(unit));
 		g[0] = unit;
 		for (int l = 2; l <= m;) {
@@ -224,7 +240,23 @@ class Products {
 					v = fold(v + diagonal(w[a]));
 					++b;
 				}
-				for (int i = a * b; i < r; i += a, ++b) {
+				int i = a * b;
+				if (i + 3 * a < r) {
+					V f = _mm256_set1_epi64x(std::rotl(w[a], 32));
+					V u = _mm256_set1_epi64x(w[a]);
+					for (; i + 3 * a < r; i += 4 * a, b += 4) {
+						W *p = sums + (i - l);
+						V v = _mm256_loadu_si256(reinterpret_cast<const V *>(w + b));
+						V x = _mm256_setr_epi64x(p[0], p[a], p[2 * a], p[3 * a]);
+						V y = cross(v, _mm256_srli_epi64(v, 32), f, u);
+						V d = fold(_mm256_add_epi64(x, y));
+						p[0] = _mm256_extract_epi64(d, 0);
+						p[a] = _mm256_extract_epi64(d, 1);
+						p[2 * a] = _mm256_extract_epi64(d, 2);
+						p[3 * a] = _mm256_extract_epi64(d, 3);
+					}
+				}
+				for (; i < r; i += a, ++b) {
 					auto &v = sums[i - l];
 					v = fold(v + dot(w[a], w[b]));
 				}
@@ -235,6 +267,70 @@ class Products {
 				g[i - 1] = g[i - 2] + x;
 			}
 			l = r;
+		}
+	}
+
+	static void propagate(int lo, int hi, const W *__restrict w, const W *__restrict prefix, W *__restrict mid) {
+		int b = std::max(2, lo);
+		V sum = _mm256_setzero_si256();
+		auto batch = [&](int b) __attribute__((always_inline)) {
+			V p = _mm256_loadu_si256(reinterpret_cast<const V *>(prefix + (b - lo)));
+			V v = _mm256_loadu_si256(reinterpret_cast<const V *>(w + b));
+			V x = _mm256_srli_epi64(v, 32), y = _mm256_srli_epi64(p, 32);
+			sum = _mm256_add_epi64(sum, cross(v, x, p, y));
+		};
+		for (; b + 15 <= hi;) {
+#pragma GCC unroll 4
+			for (int k = 0; k < 4; ++k, b += 4) batch(b);
+			sum = fold(sum);
+		}
+		for (; b + 3 <= hi; b += 4) {
+			batch(b);
+			sum = fold(sum);
+		}
+		W acc = horizontal(sum);
+		for (; b <= hi; ++b) acc = fold(acc + dot(w[b], std::rotl(prefix[b - lo], 32)));
+		mid[1] = fold(mid[1] + acc);
+		for (int a = 2; a * a <= hi; ++a) {
+			W z = w[a];
+			int b = std::max(a, (lo + a - 1) / a);
+			W acc = 0;
+			int j = a * b - lo;
+			if (b == a) {
+				acc = dot(z, std::rotl(prefix[j], 32));
+				j += a;
+				++b;
+			}
+			int end = hi - lo;
+			V f = _mm256_set1_epi64x(z), g = _mm256_set1_epi64x(std::rotl(z, 32));
+			V sum = _mm256_setzero_si256();
+			auto stride = [&](int j, int b) __attribute__((always_inline)) {
+				auto p = prefix + j;
+				V x = _mm256_setr_epi64x(p[0], p[a], p[2 * a], p[3 * a]);
+				V y = _mm256_srli_epi64(x, 32);
+				V v = _mm256_loadu_si256(reinterpret_cast<const V *>(w + b));
+				V u = _mm256_srli_epi64(v, 32);
+				V d = _mm256_loadu_si256(reinterpret_cast<const V *>(mid + b));
+				sum = _mm256_add_epi64(sum, cross(x, y, v, u));
+				d = fold(_mm256_add_epi64(d, cross(x, y, f, g)));
+				_mm256_storeu_si256(reinterpret_cast<V *>(mid + b), d);
+			};
+			for (; j + 15 * a <= end;) {
+#pragma GCC unroll 4
+				for (int k = 0; k < 4; ++k, j += 4 * a, b += 4) stride(j, b);
+				sum = fold(sum);
+			}
+			for (; j + 3 * a <= end; j += 4 * a, b += 4) {
+				stride(j, b);
+				sum = fold(sum);
+			}
+			acc = fold(acc + horizontal(sum));
+			for (; j <= end; j += a, ++b) {
+				W p = std::rotl(prefix[j], 32);
+				acc = fold(acc + dot(p, w[b]));
+				mid[b] = fold(mid[b] + dot(p, z));
+			}
+			mid[a] = fold(mid[a] + acc);
 		}
 	}
 
@@ -318,9 +414,7 @@ public:
 			if constexpr (small) {
 				for (; j <= hi; ++j) storage[j - lo] = {std::rotl(prefix(j), 32), 0};
 			} else {
-				alignas(32) W s[4];
-				_mm256_store_si256(reinterpret_cast<V *>(s), sum);
-				W acc = fold(fold(s[0] + s[1]) + fold(s[2] + s[3]));
+				W acc = horizontal(sum);
 				for (; j <= hi; ++j) {
 					W u = prefix(count - j + 1);
 					storage[j - lo] = {std::rotl(u, 32), dot(unit_pair, w[j])};
@@ -357,13 +451,12 @@ public:
 		W running = 0;
 		if constexpr (invert) {
 			dense(m, w, inv, result, unit);
-			running = W(norm(mint(1))) * norm(mint(1));
 		} else {
-			for (int lo = 1; lo <= large; lo += 8192) {
-				int hi = std::min(large, lo + 8191);
+			for (int lo = 1; lo <= large; lo += 12288) {
+				int hi = std::min(large, lo + 12287);
 				process.template operator()<false>(lo, hi);
 				for (int i = lo; i <= hi; ++i) {
-					running = fold(running + storage[i - lo].change);
+					running = fold(running + fold(storage[i - lo].change));
 					result[i - 1] = convert(running);
 				}
 			}
@@ -371,9 +464,11 @@ public:
 		for (int i = 2; i <= std::min(m, 4096); ++i) inv[i] = UINT64_MAX / i + 1;
 		for (int i = 4097; i <= m; ++i)
 			inv[i] = std::bit_cast<W>(0x1p52 + 0x1p64 / i) - std::bit_cast<W>(0x1p52) + 2;
+		std::fill_n(inv + m + 1, 4, W(0));
 		int upto = 0;
 		for (int hi = m; hi > 0;) {
-			int width = hi < 44000 ? 1280 : hi < 98000 ? 1792 : hi < 200000 ? 3584 : hi < 350000 ? 7168 : 14336;
+			int width = hi < 46000 ? 768 : hi < 80000 ? 1024 : hi < 140000 ? 1792 :
+			            hi < 240000 ? 4096 : hi < 420000 ? 8192 : 16384;
 			int lo = std::max(1, hi - width + 1);
 			process.template operator()<true>(lo, hi);
 			while (upto < h && rows[upto + 1].end >= lo) {
@@ -388,22 +483,27 @@ public:
 				c.change = fold(c.change + diagonal(c.prefix));
 			}
 			for (int i = hi; i >= lo; --i) {
-				running = fold(running + storage[i - lo].change);
+				running = fold(running + fold(storage[i - lo].change));
 				W v = fold(running + fold(mid[i]));
-				if constexpr (invert) {
-					if (i > large) continue;
-					int j = 2, t = 2 * i;
-					for (; t + 3 * i <= large; j += 4, t += 4 * i) {
-						W p = dot(w[j], inv[t]) + dot(w[j + 1], inv[t + i]);
-						W q = dot(w[j + 2], inv[t + 2 * i]) + dot(w[j + 3], inv[t + 3 * i]);
-						v = fold(v + p + q);
-					}
-					for (; t <= large; t += i, ++j) v = fold(v + dot(w[j], inv[t]));
-					result[count - i] = (mint(1) - convert(v) - unit * f[count - i]) * unit;
-					inv[i] = prefix(count - i + 1);
-				} else result[count - i] = convert(v);
+				if constexpr (invert) mid[i] = v;
+				else result[count - i] = convert(v);
 			}
 			hi = lo - 1;
+		}
+		if constexpr (invert) {
+			W u = norm(unit);
+			const mint minus = -unit;
+			for (int hi = large; hi;) {
+				int lo = std::max(hi / 2 + 1, hi - 16384 + 1);
+				for (int i = hi; i >= lo; --i) {
+					U a = norm(f[count - i]);
+					mint x = convert(mid[i] + u * a) * minus;
+					result[count - i] = x;
+					inv[i - lo] = pair(norm(x), a);
+				}
+				propagate(lo, hi, w, inv, mid);
+				hi = lo - 1;
+			}
 		}
 		return result;
 	}

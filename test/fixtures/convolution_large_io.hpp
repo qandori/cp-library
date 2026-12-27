@@ -56,13 +56,8 @@ struct Lines : fast_io_detail::ResidueParser {
 		const unsigned lo = separators(a), hi = separators(b);
 		const auto index = Backward ? reverse_slot(lo) : slot(hi);
 		mismatch |= (lo | (std::uint64_t(hi) << 8)) ^ order<Backward>.keys[index];
-		if constexpr (Backward) {
-			if (lo) p -= 40 - std::countr_zero(lo);
-			else mismatch = 1;
-		} else {
-			if (hi) p += 40 - std::countl_zero(hi);
-			else mismatch = 1;
-		}
+		if constexpr (Backward) p -= 40 - std::countr_zero(lo);
+		else p += 40 - std::countl_zero(hi);
 		const auto &row = order<Backward>.rows[index].bytes;
 		auto x = _mm256_shuffle_epi8(a, _mm256_load_si256(reinterpret_cast<const __m256i *>(row[0])));
 		auto y = _mm256_shuffle_epi8(b, _mm256_load_si256(reinterpret_cast<const __m256i *>(row[1])));
@@ -114,7 +109,6 @@ struct Lines : fast_io_detail::ResidueParser {
 		                                -1, -1, -1, -1, -1, -1, -1, -1, 7, 8, 9, 10, 11, 12, 13, 14);
 		const X top = _mm256_setr_epi32(-256, -246, -1, -1, -252, -242, -1, -1);
 		for (; n >= 8; n -= 8, p += 80, a += 8) {
-			if (n >= 40) __builtin_prefetch(p + 320, 0, 0);
 			auto lower = [&](const char *s, X x) __attribute__((target("avx2"))) {
 				X d = _mm256_or_si256(_mm256_shuffle_epi8(x, even), _mm256_shuffle_epi8(digits(s + 8), odd));
 				return _mm256_madd_epi16(_mm256_maddubs_epi16(d, _mm256_set1_epi16(0x010a)), _mm256_set1_epi32(0x00010064));
@@ -124,7 +118,7 @@ struct Lines : fast_io_detail::ResidueParser {
 			X pairs = _mm256_packus_epi32(lower(p, x), lower(p + 40, y));
 			X low = _mm256_madd_epi16(pairs, _mm256_set1_epi32(0x00012710));
 			X z = _mm256_add_epi32(_mm256_mullo_epi32(high, _mm256_set1_epi32(100000000)), low);
-			_mm256_storeu_si256(reinterpret_cast<X *>(a), _mm256_permute4x64_epi64(z, 0xd8));
+			_mm256_stream_si256(reinterpret_cast<X *>(a), _mm256_permute4x64_epi64(z, 0xd8));
 		}
 		for (; n; n--, p += 10) std::from_chars(p, p + 9, *a++);
 	}
@@ -137,6 +131,7 @@ struct Lines : fast_io_detail::ResidueParser {
 		if (bytes == 10 * (n + m) && p[10 * n - 1] == '\n') {
 			fixed(p, a, n);
 			fixed(p + 10 * n, b, m);
+			_mm_sfence();
 			return true;
 		}
 		auto lower = std::max<std::size_t>(2 * n, bytes > 10 * m ? bytes - 10 * m : 0);
@@ -145,27 +140,49 @@ struct Lines : fast_io_detail::ResidueParser {
 		if (!q) return false;
 		++q;
 		const char *sep = q;
-		unsigned i = 0, k = std::min(n, m), budget = k / 128;
-		if constexpr (batch == 4) {
-#pragma GCC unroll 1
-			for (; i + 512 <= k; i += 4, k -= 4, n -= 4, m -= 4) {
-				__builtin_prefetch(p + 960, 0, 0);
-				__builtin_prefetch(q + 960, 0, 0);
-				__builtin_prefetch(sep - 960, 0, 0);
-				__builtin_prefetch(end - 960, 0, 0);
-				if (!read_pair<true>(sep, end, a + n - 4, b + m - 4, budget)) break;
-				if (!read_pair<false>(p, q, a + i, b + i, budget)) {
-					n -= 4;
-					m -= 4;
-					break;
+		unsigned i = 0, budget = std::min(n, m) / 128;
+		constexpr unsigned block = 64;
+		if (std::min(n, m) >= 2 * block + 512) {
+			while (n % 16) {
+				--n;
+				previous(sep, a[n]);
+			}
+			while (m % 16) {
+				--m;
+				previous(end, b[m]);
+			}
+			alignas(64) unsigned buf[4][block];
+			while (i + 2 * block + 512 <= std::min(n, m)) {
+				const char *s = p, *t = q, *u = sep, *v = end;
+				unsigned j = 0;
+				for (; j < block; j += 4) {
+					__builtin_prefetch(s + 320, 0, 3);
+					__builtin_prefetch(t + 320, 0, 3);
+					__builtin_prefetch(u - 320, 0, 3);
+					__builtin_prefetch(v - 320, 0, 3);
+					if (!read_pair<true>(u, v, buf[2] + block - j - 4, buf[3] + block - j - 4, budget) ||
+					    !read_pair<false>(s, t, buf[0] + j, buf[1] + j, budget)) break;
 				}
+				if (j != block) break;
+				auto store = [](unsigned *dst, const unsigned *src) __attribute__((target("avx2"))) {
+					for (unsigned j = 0; j < block; j += 8) {
+						auto x = _mm256_load_si256(reinterpret_cast<const __m256i *>(src + j));
+						_mm256_stream_si256(reinterpret_cast<__m256i *>(dst + j), x);
+					}
+				};
+				n -= block;
+				m -= block;
+				store(a + i, buf[0]);
+				store(b + i, buf[1]);
+				store(a + n, buf[2]);
+				store(b + m, buf[3]);
+				p = s;
+				q = t;
+				sep = u;
+				end = v;
+				i += block;
 			}
-		} else {
-			for (; i + 320 <= k; i += batch) {
-				__builtin_prefetch(p + 80 * batch, 0, 0);
-				__builtin_prefetch(q + 80 * batch, 0, 0);
-				if (!pair<false>(p, q, a + i, b + i, budget)) break;
-			}
+			_mm_sfence();
 		}
 		rest(p, sep, a + i, n - i);
 		rest(q, end, b + i, m - i);
@@ -197,10 +214,8 @@ inline bool run() {
 	p = std::from_chars(p + 1, header + bytes, m).ptr;
 	if (!n || !m || p == header + bytes || *p != '\n') return false;
 	const ntt_mod_detail::ConvolutionShape shape(std::min(n, m), std::max(n, m));
-	if (shape.blocked) {
-		if (shape.n < 1024 || shape.length < (1 << 19)) return false;
-	} else if (std::min(n, m) <= ntt_mod_detail::naive_limit || !ntt_mod_detail::large998::enabled(shape))
-		return false;
+	if (std::min(n, m) <= ntt_mod_detail::naive_limit || (shape.blocked ? shape.length : shape.n) < (1 << 19) ||
+	    !ntt_mod_detail::large998::enabled(shape)) return false;
 	auto base = mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE | MAP_POPULATE, 0, 0);
 	if (base == MAP_FAILED) return false;
 	const char *start = static_cast<const char *>(base), *end = start + st.st_size;
@@ -214,16 +229,15 @@ inline bool run() {
 	auto y = fps_detail::allocate_fps_words(shape.n);
 	auto left = x.get(), right = y.get();
 	if (shape.blocked && n < m) std::swap(left, right);
-	if (!Lines::decode_lines(p, end, left, right, n, m)) {
-		munmap(base, st.st_size);
-		return false;
-	}
+	bool decoded = Lines::decode_lines(p, end, left, right, n, m);
+	munmap(base, st.st_size);
+	if (!decoded) return false;
 	if (shape.blocked)
 		ntt_mod_detail::large998::multiply_blocks(x.get(), y.get(), std::max(n, m), std::min(n, m), shape);
 	else ntt_mod_detail::large998::multiply(x.get(), y.get(), n, m, shape.n);
+	y.reset();
 	FastOutput out;
 	write(out, x.get(), shape.length);
-	munmap(base, st.st_size);
 	return true;
 }
 }

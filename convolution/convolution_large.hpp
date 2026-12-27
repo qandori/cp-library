@@ -14,7 +14,8 @@ std::vector<Word> multiply(const std::vector<T> &a, const std::vector<T> &b) {
 	const auto shape = ntt_mod_detail::ConvolutionShape(small, large);
 #if CP_GCC_LINUX64
 	if constexpr (Mod == 998244353 && Backend::accelerated)
-		if (small > ntt_mod_detail::naive_limit && &a != &b && ntt_mod_detail::large998::enabled(shape))
+		if (small > ntt_mod_detail::naive_limit && (!shape.blocked || shape.n <= ntt_mod_detail::large998::max_block) &&
+		    ntt_mod_detail::large998::enabled(shape))
 			return ntt_mod_detail::large998::multiply(a, b, shape);
 #endif
 	if (small <= ntt_mod_detail::naive_limit || shape.n <= limit)
@@ -79,6 +80,14 @@ template<class T> requires requires(T x) {
 }
 std::vector<T> convolution_large(const std::vector<T> &a, const std::vector<T> &b) {
 	if (a.empty() || b.empty()) return {};
+#if CP_GCC_LINUX64
+	if constexpr (T::mod() == 998244353) {
+		const auto small = std::min(a.size(), b.size()), large = std::max(a.size(), b.size());
+		const ntt_mod_detail::ConvolutionShape shape(small, large);
+		if (small > ntt_mod_detail::naive_limit && ntt_mod_detail::large998::enabled(shape))
+			return ntt_mod_detail::large998::multiply(a, b, shape);
+	}
+#endif
 	auto words = [](const auto &v) {
 		std::vector<std::uint32_t> result;
 		result.reserve(v.size());

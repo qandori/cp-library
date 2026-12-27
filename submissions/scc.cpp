@@ -845,6 +845,7 @@ class SCCGraph {
 #include <cerrno>
 #include <charconv>
 #include <cstdlib>
+#include <string>
 #include <sys/stat.h>
 #include <unistd.h>
 namespace scc_io {
@@ -1125,13 +1126,76 @@ inline bool run(const char *p, const char *end) {
 	}
 	return true;
 }
+inline bool separators(const char *p, const char *end, U &seps) {
+	U bad = 0;
+	while (end - p >= 32) {
+		auto x = _mm256_loadu_si256((const __m256i *)p);
+		U space = _mm256_movemask_epi8(_mm256_cmpgt_epi8(_mm256_set1_epi8('0'), x));
+		U line = _mm256_movemask_epi8(_mm256_cmpeq_epi8(x, _mm256_set1_epi8('\n')));
+		bad |= line ^ _pdep_u32(0xaaaaaaaau >> (seps & 1), space);
+		seps += std::popcount(space);
+		p += 32;
+	}
+	for (; p != end; ++p) {
+		if (*p < '0') {
+			bad |= (*p == '\n') ^ (seps & 1);
+			++seps;
+		}
+	}
+	return !bad;
+}
+inline std::size_t receive(char *p, std::size_t size) {
+	for (;;) {
+		auto n = ::read(STDIN_FILENO, p, size);
+		if (n >= 0) return n;
+		if (errno != EINTR) return 0;
+	}
+}
+[[gnu::noinline]] inline bool read_stream(std::string &data) {
+	char buf[4096];
+	U seps = 0;
+	std::size_t used = 0;
+	bool valid = true;
+	while (used < 16 && seps < 2 && valid) {
+		auto size = receive(buf + used, 16 - used);
+		if (!size) break;
+		valid = separators(buf + used, buf + used + size, seps);
+		used += size;
+	}
+	const char *p = buf, *end = p + used;
+	U n = read(p, end), m = read(p, end);
+	if (valid && supported(n, m)) {
+		std::size_t limit = 14 * m + 16;
+		Storage storage(limit + 64);
+		auto *s = storage.take<char>(limit);
+		std::memcpy(s, buf, used);
+		U need = 2 * (m + 1);
+		while (valid && used < limit && seps < need) {
+			auto size = receive(s + used, limit - used);
+			if (!size) break;
+			valid = separators(s + used, s + used + size, seps);
+			used += size;
+		}
+		if (valid && seps == need && s[used - 1] == '\n' && run(s, s + used)) return true;
+		data.assign(s, used);
+	} else data.assign(buf, used);
+	while (auto size = receive(buf, sizeof buf)) data.append(buf, size);
+	return false;
+}
 #pragma GCC pop_options
-inline bool run() {
+template <class F> inline bool pipe_input(F fallback) {
+	std::string data;
+	if (!read_stream(data)) fallback(data);
+	return true;
+}
+template <class F> inline bool run(F fallback) {
 	if (!supported(1, 1) || !__builtin_cpu_supports("bmi") || !__builtin_cpu_supports("bmi2") ||
 	    !__builtin_cpu_supports("lzcnt"))
 		return false;
 	struct stat st;
-	if (fstat(STDIN_FILENO, &st) || !S_ISREG(st.st_mode) || st.st_size <= 0) return false;
+	if (fstat(STDIN_FILENO, &st)) return false;
+	if (!S_ISREG(st.st_mode)) return S_ISFIFO(st.st_mode) && pipe_input(fallback);
+	if (st.st_size <= 0) return false;
 	void *p = mmap(nullptr, st.st_size, PROT_READ, MAP_PRIVATE | MAP_POPULATE, STDIN_FILENO, 0);
 	if (p == MAP_FAILED) return false;
 	auto s = static_cast<const char *>(p);
@@ -1397,11 +1461,7 @@ public:
 
 #line 5 "test/scc.test.cpp"
 
-int main() {
-#if CP_GCC_LINUX64
-	if (scc_io::run()) return 0;
-#endif
-	FastInput in;
+static void solve(FastInput &in) {
 	FastOutput out;
 	int n = 0, m = 0;
 	in.read(n), in.read(m);
@@ -1420,4 +1480,15 @@ int main() {
 		for (int v : group) out.write(' '), out.write(v);
 		out.write('\n');
 	}
+}
+
+int main() {
+#if CP_GCC_LINUX64
+	if (scc_io::run([](std::string_view data) {
+		FastInput in(data);
+		solve(in);
+	})) return 0;
+#endif
+	FastInput in;
+	solve(in);
 }

@@ -3,11 +3,7 @@
 #include "fixtures/scc_io.hpp"
 #include "components/fast_io.hpp"
 
-int main() {
-#if CP_GCC_LINUX64
-	if (scc_io::run()) return 0;
-#endif
-	FastInput in;
+static void solve(FastInput &in) {
 	FastOutput out;
 	int n = 0, m = 0;
 	in.read(n), in.read(m);
@@ -26,4 +22,15 @@ int main() {
 		for (int v : group) out.write(' '), out.write(v);
 		out.write('\n');
 	}
+}
+
+int main() {
+#if CP_GCC_LINUX64
+	if (scc_io::run([](std::string_view data) {
+		FastInput in(data);
+		solve(in);
+	})) return 0;
+#endif
+	FastInput in;
+	solve(in);
 }

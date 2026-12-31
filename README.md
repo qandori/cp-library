@@ -698,6 +698,7 @@
 | `components/fps_io.hpp` | FPS の一括入出力 | [使い方](docs/fps_io.md) |
 | `components/fps_write.hpp` | FPS の高速出力 | [使い方](docs/fps_write.md) |
 | `components/fps_product_tree.hpp` | 多点評価・補間の内部木 | [使い方](docs/fps_product_tree.md) |
+| `components/polynomial_product_998244353.hpp` | 低次多項式列の積（998244353） | [使い方](docs/polynomial_product_998244353.md) |
 | `components/polynomial_product_tree.hpp` | 多項式の積をまとめる共通の木 | [使い方](docs/polynomial_product_tree.md) |
 | `components/fps_backend.hpp` | FPS の互換ヘッダー | [使い方](docs/fps_backend.md) |
 | `components/fps_light_backend.hpp` | 軽量 FPS の共通実装 | [使い方](docs/fps_light_backend.md) |

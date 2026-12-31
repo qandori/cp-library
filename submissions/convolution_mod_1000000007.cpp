@@ -1180,24 +1180,12 @@ template <class Hybrid> class DenseProduct {
 		return 4 * stride + extra + ntt_mod_detail::Blocked<P, 5>::table_words(length);
 	}
 
-public:
-	static bool fits(std::size_t n, std::size_t m) {
-		const auto size = n + m - 1;
-		return size > (1 << 13) && size <= limit && __builtin_cpu_supports("avx2") &&
-			   (std::max(n, m) / 8 < std::min(n, m) || use_blocks(std::max(n, m), std::min(n, m)));
-	}
-	DenseProduct(std::size_t a, std::size_t b)
-		: n(std::max(a, b)), m(std::min(a, b)), length(std::bit_ceil(n + m - 1)), blocked(use_blocks(n, m)),
-		  stride(length + (mixed(n, length) ? 0 : 16)), extra(n > length / 2 ? length / 2 : 0),
-		  storage(fps_detail::allocate_fps_words(words())) {
-		assert(fits(n, m));
-		if (blocked) return;
+	void pad() {
 		std::fill(large() + n, small(), 0);
 		std::fill(small() + m, small() + length / 2, 0);
 	}
-	Word *large() { return blocked ? storage.get() : storage.get() + 2 * stride; }
-	Word *small() { return large() + small_offset(); }
-	[[gnu::target("avx2")]] const Word *multiply() {
+
+	template <class Read> [[gnu::target("avx2")]] const Word *multiply_impl(Read &&refill) {
 		auto *x = storage.get();
 		if (constant(large(), n) && constant(small(), m)) {
 			constant_product(x, std::uint64_t(large()[0]) * small()[0] % mod);
@@ -1209,21 +1197,58 @@ public:
 				return x;
 			}
 		}
+		pad();
 		auto *y = x + stride, *z = large(), *work = z + stride + extra, *table = work + stride;
 		if constexpr (!std::is_void_v<Hybrid>)
-			if (mixed(n, length) && Hybrid::multiply(large(), small(), x, work, length / 2)) return x;
+			if (mixed(n, length)) {
+				constexpr bool compact = !std::is_null_pointer_v<std::remove_reference_t<Read>>;
+				if constexpr (compact) {
+					if (length == limit) {
+						constexpr std::size_t page = (1u << 21) / sizeof(Word);
+						for (std::size_t i = 0; i < 4 * length; i += page)
+							if (i < 2 * stride || i >= 3 * stride) static_cast<volatile Word *>(x)[i] = 0;
+					}
+				}
+				if (Hybrid::template multiply<compact>(large(), small(), x, work, length / 2)) return x;
+				if constexpr (compact) {
+					if (!refill(large(), small())) return nullptr;
+					pad();
+				}
+			}
 		product<P, 5, Q, R>(x, work, table);
 		product<Q, 3, P, R>(y, work, table);
 		product<R, 11, P, Q>(z, work, table);
 		combine<P, Q, R>(x, y, z, (n + m + 6) / 8 * 8);
 		return x;
 	}
+
+public:
+	static bool fits(std::size_t n, std::size_t m) {
+		const auto size = n + m - 1;
+		return size > (1 << 13) && size <= limit && __builtin_cpu_supports("avx2") &&
+			   (std::max(n, m) / 8 < std::min(n, m) || use_blocks(std::max(n, m), std::min(n, m)));
+	}
+	DenseProduct(std::size_t a, std::size_t b)
+		: n(std::max(a, b)), m(std::min(a, b)), length(std::bit_ceil(n + m - 1)), blocked(use_blocks(n, m)),
+		  stride(length + (mixed(n, length) ? 0 : 16)), extra(n > length / 2 ? length / 2 : 0),
+		  storage(fps_detail::allocate_fps_words(words())) {
+		assert(fits(n, m));
+	}
+	Word *large() { return blocked ? storage.get() : storage.get() + 2 * stride; }
+	Word *small() { return large() + small_offset(); }
+	const Word *multiply() { return multiply_impl(nullptr); }
+	template <class Read> const Word *read_product(Read &&read) {
+		if (!read(large(), small())) return nullptr;
+		return multiply_impl(read);
+	}
 	template <class T> static std::vector<Word> run(const std::vector<T> &a, const std::vector<T> &b) {
 		assert(a.size() >= b.size());
 		DenseProduct plan(a.size(), b.size());
-		for (std::size_t i = 0; i < a.size(); ++i) plan.large()[i] = ntt_mod_detail::residue<T>(a[i], mod);
-		for (std::size_t i = 0; i < b.size(); ++i) plan.small()[i] = ntt_mod_detail::residue<T>(b[i], mod);
-		const auto *values = plan.multiply();
+		const auto *values = plan.read_product([&](Word *l, Word *r) {
+			for (std::size_t i = 0; i < a.size(); ++i) l[i] = ntt_mod_detail::residue<T>(a[i], mod);
+			for (std::size_t i = 0; i < b.size(); ++i) r[i] = ntt_mod_detail::residue<T>(b[i], mod);
+			return true;
+		});
 		return {values, values + (a.size() + b.size() - 1)};
 	}
 };
@@ -1686,14 +1711,41 @@ template <bool product> [[gnu::noinline]] void transform_block(Buffer x, Buffer 
 		for (unsigned len = 64; len <= n; len *= 4)
 			for (unsigned i = 0; i < n; i += len) inverse_stage(x + 2 * i, len, p.at((n + i) / len));
 }
+
+[[gnu::noinline]] inline void expand_last(const unsigned *a, Buffer x, unsigned n, Factors u, Vec k) {
+	unsigned s = n / 8;
+	auto copy = [&](unsigned i, unsigned t) __attribute__((target("avx2,fma"))) {
+		auto dst = x.words + (4 * t + 2) * s;
+		for (unsigned j = 0; j < s; j += lanes) {
+			__builtin_memcpy(dst + 2 * j, a + i * s + j, 4 * lanes);
+			__builtin_memcpy(dst + 2 * j + lanes, a + (i + 4) * s + j, 4 * lanes);
+		}
+	};
+	copy(2, 0);
+	copy(3, 1);
+	copy(0, 2);
+	copy(1, 3);
+	for (unsigned j = 0; j < s; j += lanes) {
+		auto part = [&](unsigned t) __attribute__((target("avx2,fma"))) {
+			auto v = x.words + (4 * t + 2) * s + 2 * j;
+			Vec c = get(v + lanes) * k;
+			return Complex{get(v) + c, c};
+		};
+		put4(x + 2 * j, 2 * s, forward({part(2), part(3), part(0), part(1)}, u));
+	}
+}
+
+template <bool compact = false>
 inline void approximate(const unsigned *a, const unsigned *b, Buffer out, Buffer work, unsigned n) {
 	const Table &p = table();
 	for (unsigned i = 0; i < 2; ++i) {
-		Buffer x = work + n * i, y = out + 64;
+		Buffer x = work + n * i * (compact ? 2 : 1), y = compact ? (i ? out : work + 2 * n) : out + 64;
 		Factors r = p.at(2 + i);
 		Vec k = broadcast(i ? -0.7071067811865475244 : 0.7071067811865475244);
 		top8(a, x, n, r, k);
-		top8(b, y, n, r, k);
+		if (compact && i) expand_last(b, y, n, r, k);
+		else
+			top8(b, y, n, r, k);
 		for (unsigned t = 0; t < 4; ++t) {
 			const unsigned offset = t * (n / 4), j = 8 + 4 * i + t;
 			if (n == (1u << 19)) solve<65536, true>(x + offset, y + offset, j, p);
@@ -1708,6 +1760,10 @@ inline void approximate(const unsigned *a, const unsigned *b, Buffer out, Buffer
 }
 #pragma GCC pop_options
 #endif
+
+#line 1 "components/ntt_mod_33292289.hpp"
+
+
 
 #line 1 "components/ntt_mod_998244353.hpp"
 
@@ -1739,7 +1795,7 @@ _Pragma("GCC target(\"avx2\")")
 using U = unsigned;
 using V = U __attribute__((vector_size(32)));
 using L = unsigned long long __attribute__((vector_size(32)));
-constexpr U P = 998244353, radix = 65536, midpoint = 32768, quotient = (P - 1) / radix, neg_inverse = P - 2;
+constexpr U P = 998244353, radix = 65536, midpoint = 32768, quotient = (P - 1) / radix;
 constexpr U mult(U a, U b) { return std::uint64_t(a) * b % P; }
 constexpr U power(U a, U n) {
 	U r = 1;
@@ -1751,11 +1807,11 @@ inline V broadcast(U x) { return V(_mm256_set1_epi32(x)); }
 inline V load(const U *p) { return V(_mm256_load_si256((const __m256i *)p)); }
 inline void store(U *p, V x) { _mm256_store_si256((__m256i *)p, __m256i(x)); }
 inline V dot(V x, V y) { return V(_mm256_madd_epi16(__m256i(x), __m256i(y))); }
-inline V shrink(V x) { return dot(x ^ midpoint, broadcast(radix * 2 - quotient)); }
+template <U modulus = P> inline V shrink(V x) { return dot(x ^ midpoint, broadcast(radix * 2 - modulus / radix)); }
 inline V fold(V x) { return x - V(_mm256_sign_epi32(_mm256_set1_epi32(P), __m256i(x))); }
 constexpr U bias = P / 2;
 constexpr U root4 = power(3, (P - 1) / 4), root8 = power(3, (P - 1) / 8), root8_cubed = mult(root8, root4);
-constexpr U center(U a) { return a > bias ? a - P : a; }
+template <U modulus = P> constexpr U center(U a) { return a > modulus / 2 ? a - modulus : a; }
 
 inline V multiply_factor(V x, V lo, V hi) {
 	x ^= midpoint;
@@ -1785,8 +1841,8 @@ constexpr std::size_t lanes = sizeof(W) / sizeof(U);
 
 struct Factor {
 	U lo, hi;
-	static constexpr Factor make(U r) {
-		U a = center(r), b = center(mult(r, radix));
+	template <U modulus = P> static constexpr Factor make(U r) {
+		U a = center<modulus>(r), b = center<modulus>(std::uint64_t(r) * radix % modulus);
 		return {U(std::uint16_t(a)) + (b << 16), ((a + midpoint) >> 16) | ((b + midpoint) & 0xffff0000)};
 	}
 	template <class T> T operator()(T x) const { return multiply_factor(x, T{} + lo, T{} + hi); }
@@ -1798,8 +1854,9 @@ struct Factor {
 struct Node {
 	Factor v, w, t;
 };
-inline V shift(V x, U r) {
-	return dot(V(_mm256_add_epi16(__m256i(x), _mm256_set1_epi32(r + midpoint))), broadcast(radix * 2 - quotient));
+template <U modulus = P> inline V shift(V x, U r) {
+	return dot(V(_mm256_add_epi16(__m256i(x), _mm256_set1_epi32(r + midpoint))),
+			   broadcast(radix * 2 - modulus / radix));
 }
 struct Row {
 	V x, y, z, t;
@@ -1840,8 +1897,11 @@ template <bool unscaled = false>
 	}
 }
 inline L mul32(V x, V y) { return L(_mm256_mul_epi32(__m256i(x), __m256i(y))); }
-inline L reduce(L a) { return a + mul32(V(mul32(V(a), broadcast(neg_inverse))), broadcast(P)); }
-[[gnu::always_inline]] inline V product(const U *a, const U *b) {
+template <U modulus = P> inline L reduce(L a) {
+	static_assert(modulus % radix == 1);
+	return a + mul32(V(mul32(V(a), broadcast(modulus - 2))), broadcast(modulus));
+}
+template <U modulus> [[gnu::always_inline]] inline V raw_product(const U *a, const U *b) {
 	L x{}, y{};
 #pragma GCC unroll 8
 	for (int i = 0; i < 8; i++) {
@@ -1849,8 +1909,9 @@ inline L reduce(L a) { return a + mul32(V(mul32(V(a), broadcast(neg_inverse))), 
 		x += mul32(u, V(_mm256_loadu_si256((const __m256i *)(b + 8 - i))));
 		y += mul32(u, V(_mm256_loadu_si256((const __m256i *)(b + 9 - i))));
 	}
-	return fold(V(_mm256_blend_epi32(__m256i(reduce(x) >> 32), __m256i(reduce(y)), 0xaa)));
+	return V(_mm256_blend_epi32(__m256i(reduce<modulus>(x) >> 32), __m256i(reduce<modulus>(y)), 0xaa));
 }
+[[gnu::always_inline]] inline V product(const U *a, const U *b) { return fold(raw_product<P>(a, b)); }
 [[gnu::always_inline]] inline void finish_leaf(U *a, const U *l, const U *b, Node n, Node r) {
 	V x = product(l, b), y = product(l + 8, b + 16), z = product(l + 16, b + 32), t = product(l + 24, b + 48);
 	V p = n.w(x - y + midpoint), q = shrink(x + y), u = n.t(z - t + midpoint), v = shrink(z + t);
@@ -1896,9 +1957,9 @@ constexpr U inverse_radix = P - quotient;
 constexpr U unshift(U y) { return mult(radix, sub(y, bias)); }
 constexpr U shift_value(U x) { return add(mult(inverse_radix, x), bias); }
 constexpr U scale_value(U x, U v) { return add(mult(sub(x, midpoint), v), bias); }
-constexpr U value(Factor k) {
+template <U modulus = P> constexpr U value(Factor k) {
 	int x = std::int16_t(k.lo) + std::int16_t(k.hi) * int(radix);
-	return x < 0 ? x + P : x;
+	return x < 0 ? x + modulus : x;
 }
 constexpr Factor unscaled(Factor k) { return Factor::make(mult(value(k), radix)); }
 struct Shift {
@@ -2162,14 +2223,15 @@ template <bool square = false> struct Engine {
 		}
 		backward.inverse(a, s);
 	}
-	void init(U len) {
-		r[0] = Factor::make(1);
+	template <U modulus = P, U initial = 1> void init(U len) {
+		static_assert(modulus == P || modulus == 33292289);
+		r[0] = Factor::make<modulus>(initial);
 		for (U k = 1; k < len; k *= 2) {
-			U w = power(3, (P - 1) / (4 * k));
-			auto step = Factor::make(mult(w, radix));
+			U w = ntt_mod_detail::power<modulus>(3, (modulus - 1) / (4 * k));
+			auto step = Factor::make<modulus>(std::uint64_t(w) * radix % modulus);
 			if (k < 4) {
 				for (U i = 0; i < k; i++) {
-					r[i + k] = Factor::make(mult(value(r[i]), w));
+					r[i + k] = Factor::make<modulus>(std::uint64_t(value<modulus>(r[i])) * w % modulus);
 				}
 				continue;
 			}
@@ -2182,9 +2244,9 @@ template <bool square = false> struct Engine {
 				V data;
 				std::memcpy(&data, r + i, sizeof(data));
 				auto x = transpose(data);
-				V v = dot(x, broadcast(step.hi)) + shrink(dot(x, broadcast(step.lo)));
-				v = V(_mm256_min_epu32(__m256i(v), __m256i(v + P)));
-				V result = transpose((v + (midpoint - bias)) ^ midpoint);
+				V v = dot(x, broadcast(step.hi)) + shrink<modulus>(dot(x, broadcast(step.lo)));
+				v = V(_mm256_min_epu32(__m256i(v), __m256i(v + modulus)));
+				V result = transpose((v + (midpoint - modulus / 2)) ^ midpoint);
 				std::memcpy(r + k + i, &result, sizeof(result));
 			}
 		}
@@ -2234,9 +2296,10 @@ template <bool full = true> [[gnu::noinline]] void enter4(U *a, std::size_t s) {
 struct Head {
 	Shift before[8];
 	Factor sc, si;
-	explicit Head(U q) : sc(Factor::make(mult(q, radix))), si(Factor::make(mult(mult(q, root4), radix))) {
+	explicit Head(U q, U offset = midpoint)
+		: sc(Factor::make(mult(q, radix))), si(Factor::make(mult(mult(q, root4), radix))) {
 		U iq0 = power(q, P - 2);
-		U sum = add(midpoint, mult(iq0, sub(midpoint, bias)));
+		U sum = add(midpoint, mult(iq0, sub(offset, bias)));
 		U z = add(midpoint, mult(iq0, P - bias)), t = add(midpoint, mult(mult(iq0, P - root4), P - bias));
 		U target[] = {sum, 0, half(sub(z, t)), half(add(z, t))};
 		U alpha = scale_value(0, root4);
@@ -2250,7 +2313,7 @@ struct Head {
 		}
 	}
 };
-[[gnu::noinline]] inline void leave8(U *a, std::size_t s, Factor q, Factor qi) {
+template <bool canonical = true> [[gnu::noinline]] inline void leave8(U *a, std::size_t s, Factor q, Factor qi) {
 	constexpr Factor v0 = Factor::make(P - 1), v1 = Factor::make(root4), v2 = Factor::make(root8_cubed),
 	                 v3 = Factor::make(root8);
 	for (std::size_t j = 0; j < s; j += lanes) {
@@ -2261,6 +2324,7 @@ struct Head {
 		auto save = [&](U i, W x, W y, W z, W t) {
 			W p = q(x + y), r = q(x - y), u = q(z + t), v = qi(t - z);
 			auto canon = [&](W x) {
+				if constexpr (!canonical) return x;
 				x = shrink(x);
 				return minimum(x, x + P);
 			};
@@ -2569,6 +2633,195 @@ auto multiply(const std::vector<T> &a, const std::vector<T> &b, const Convolutio
 }
 #endif
 
+#line 5 "components/ntt_mod_33292289.hpp"
+
+#if CP_GCC_LINUX64
+#pragma GCC push_options
+#pragma GCC optimize("O3,no-unroll-loops,schedule-insns,sched-pressure,no-expensive-optimizations")
+_Pragma("GCC target(\"avx2\")")
+namespace ntt_mod_detail::medium_ntt {
+using large998::broadcast;
+using large998::dot;
+using large998::Factor;
+using large998::load;
+using large998::midpoint;
+using large998::radix;
+using large998::store;
+using large998::U;
+using large998::V;
+constexpr U P = 33292289, bias = P / 2;
+constexpr U mult(U a, U b) { return std::uint64_t(a) * b % P; }
+constexpr U root4 = power<P>(3, (P - 1) / 4), root8 = power<P>(3, (P - 1) / 8), root8_cubed = mult(root8, root4);
+constexpr Factor factor(U x) { return Factor::make<P>(x); }
+inline V shrink(V x) { return large998::shrink<P>(x); }
+inline V shift(V x, U k) { return large998::shift<P>(x, k); }
+struct Node {
+	Factor v, w, t;
+};
+inline V adjust(V x, U k) { return V(_mm256_add_epi16(__m256i(x), _mm256_set1_epi32(midpoint - k))); }
+inline V times(V x, Factor r, U k) {
+	x = adjust(x, k);
+	return dot(x, broadcast(r.hi)) + shrink(dot(x, broadcast(r.lo)));
+}
+struct Four {
+	V a, b, c, d;
+};
+inline Four forward(Four z, Node f, U k) {
+	const V x = z.a, y = z.b, u = times(z.c, f.v, k), v = times(z.d, f.v, k);
+	const V s = x + u, d = x - u, b = times(y + v, f.w, k + bias), c = times(y - v, f.t, k - bias);
+	return {s + b, s - b, d + c, d - c};
+}
+template <bool leaf = false> inline Four backward(Four r, Node g) {
+	const V x = r.a + r.b, y = times(r.b - r.a + midpoint, g.w, 0);
+	const V z = r.c + r.d, t = times(r.d - r.c + midpoint, g.t, 0);
+	const V u = shift(x + z, leaf ? 0 : 0u - 4 * bias), v = shift(y + t, 0u - 2 * bias);
+	return {u, v, times(z - x + midpoint, g.v, 0), times(t - y + midpoint, g.v, 0)};
+}
+inline Four read4(U *a, U s) { return {load(a), load(a + s), load(a + 2 * s), load(a + 3 * s)}; }
+inline void write4(U *a, U s, Four q) {
+	store(a, q.a);
+	store(a + s, q.b);
+	store(a + 2 * s, q.c);
+	store(a + 3 * s, q.d);
+}
+struct Shift {
+	U off;
+	Shift child(U i) const { return {U(off + (i == 0 ? 2 * bias : i == 3 ? 0u - 2 * bias : 0u))}; }
+};
+struct Transform {
+	Factor *fw, *iv;
+	void init(U n) {
+		large998::Engine<>{iv}.init<P>(n / 2);
+		large998::Engine<>{fw}.init<P, radix>(n);
+	}
+	Node f(U k) { return {fw[k], fw[2 * k], fw[2 * k + 1]}; }
+	Node g(U k) {
+		if (!k) return {factor(P - 1), factor(P - radix), factor(mult(root4, radix))};
+		auto j = k ^ (std::bit_floor(k) - 1);
+		return {iv[j], fw[2 * j + 1], fw[2 * j]};
+	}
+	template <bool back> [[gnu::always_inline]] static void layer(U *a, U s, Node r, Shift d) {
+		for (U j = 0; j < s; j += 8) {
+			Four x = read4(a + j, s);
+			if constexpr (back) write4(a + j, s, backward(x, r));
+			else
+				write4(a + j, s, forward(x, r, d.off));
+		}
+	}
+	[[gnu::always_inline]] void leaf(U *a, U *b, U k, Shift d) {
+		constexpr int M = 4;
+		alignas(64) U tmp[96 * M];
+		for (int j = 0; j < M; j++) {
+			U u = d.child(j).off;
+			auto n = f(k + j);
+			auto l = forward(read4(a + j * 32, 8), n, u);
+			auto r = forward(read4(b + j * 32, 8), n, u);
+			auto prep = [&](int i, V x, V y, Factor w) {
+				U s = Shift{u}.child(i).off;
+				U *p = tmp + 16 * (4 * j + i);
+				V z = times(y, w, s) - bias;
+				store(p, (i & 1) ? V{} - z : z);
+				store(p + 8, y - (s + midpoint));
+				store(tmp + 64 * M + (4 * j + i) * 8, shift(x, 0u - s));
+			};
+			prep(0, l.a, r.a, n.w);
+			prep(1, l.b, r.b, n.w);
+			prep(2, l.c, r.c, n.t);
+			prep(3, l.d, r.d, n.t);
+		}
+		asm volatile("" : "+m"(tmp));
+		for (int j = 0; j < M; j++) {
+			auto h = [&](int i) {
+				return large998::raw_product<P>(tmp + 64 * M + (4 * j + i) * 8, tmp + 16 * (4 * j + i));
+			};
+			write4(a + j * 32, 8, backward<true>({h(0), h(1), h(2), h(3)}, g(k + j)));
+		}
+	}
+	template <U n> void visit(U *a, U *b, U k, Shift d) {
+		constexpr U s = n / 4;
+		auto r = f(k);
+		layer<false>(a, s, r, d);
+		layer<false>(b, s, r, d);
+		if constexpr (n == 2048) {
+			for (U i = 0; i < 4; i++) {
+				auto h = d.child(i);
+				auto m = f(k * 4 + i);
+				layer<false>(a + 512 * i, 128, m, h);
+				layer<false>(b + 512 * i, 128, m, h);
+			}
+			for (U j = 0; j < 16; j++) {
+				auto h = d.child(j / 4).child(j % 4);
+				auto m = f(16 * k + j);
+				layer<false>(a + 128 * j, 32, m, h);
+				layer<false>(b + 128 * j, 32, m, h);
+			}
+			for (U j = 0; j < 16; j++) leaf(a + 128 * j, b + 128 * j, 64 * k + j * 4, d.child(j / 4).child(j % 4));
+			for (U j = 0; j < 16; j++) layer<true>(a + 128 * j, 32, g(16 * k + j), d);
+			for (U i = 0; i < 4; i++) layer<true>(a + 512 * i, 128, g(4 * k + i), d);
+		} else
+			for (int i = 0; i < 4; i++) visit<s>(a + i * s, b + i * s, k * 4 + i, d.child(i));
+		layer<true>(a, s, g(k), d);
+	}
+	void run(U *a, U *b, U n, U k, Shift d) {
+		if (n == 131072) visit<131072>(a, b, k, d);
+		else if (n == 32768)
+			visit<32768>(a, b, k, d);
+		else
+			visit<8192>(a, b, k, d);
+	}
+};
+inline void first_layer(const U *src, U *dst, U s, bool odd) {
+	constexpr Factor v0 = factor(mult(root4, radix)), v1 = factor(root4), v2 = factor(root8),
+					 v3 = factor(root8_cubed);
+	for (U j = 0; j < s; j += 8) {
+		V x = load(src + j), y = load(src + j + s), z = load(src + j + 2 * s), t = load(src + j + 3 * s);
+		if (odd) {
+			z = times(z + midpoint, v0, 0) - bias;
+			t = times(t + midpoint, v0, 0) - bias;
+		}
+		V u = shrink(x + z) + midpoint, v = shrink(x - z) + midpoint,
+		  p = odd ? times(y + t + midpoint, v2, 0) : shrink(y + t),
+		  r = odd ? times(y - t + midpoint, v3, 0) : times(y - t + midpoint, v1, 0);
+		write4(dst + j, s, {u + p, u - p, v + r, v - r});
+	}
+}
+inline void last_layer(U *a, U s, U q) {
+	constexpr Factor v0 = factor(P - radix), v1 = factor(mult(root4, radix)),
+					 v2 = factor(mult(root8_cubed, radix)), v3 = factor(mult(root8, radix));
+	Factor r = factor(mult(q, radix)), ri = factor(mult(mult(q, radix), root4));
+	for (U j = 0; j < s; j += 8) {
+		auto get = [&](U i, Factor v) {
+			V x = load(a + j + 2 * i * s), y = load(a + j + (2 * i + 1) * s);
+			return std::array<V, 2>{x + y - 2 * bias, times(y - x + midpoint, v, 0) - bias};
+		};
+		auto save = [&](U i, V x, V y, V z, V t) {
+			V p = times(x + y + midpoint, r, 0) - bias, v = times(x - y + midpoint, r, 0) - bias,
+			  h = times(z + t + midpoint, r, 0) - bias, u = times(t - z + midpoint, ri, 0) - bias;
+			write4(a + j + i * s, 2 * s, {p + h, v + u, p - h, v - u});
+		};
+		auto v = get(0, v0), b = get(1, v1), c = get(2, v2), d = get(3, v3);
+		save(0, v[0], b[0], c[0], d[0]);
+		save(1, v[1], b[1], c[1], d[1]);
+	}
+}
+[[gnu::noinline]] inline void multiply(const U *a, const U *b, U *out, U n) {
+	U s = n / 4, *work = out + 2 * n + 16;
+	auto tab = ::new (static_cast<void *>(work + n + 16)) Factor[n / 8 + n / 16];
+	Transform z{tab, tab + n / 8};
+	z.init(n / 8);
+	for (U i = 0; i < 2; i++) {
+		first_layer(a, out + n * i, s, i);
+		first_layer(b, work, s, i);
+		for (U j = 0; j < 4; j++)
+			z.run(out + n * i + s * j, work + s * j, s, 4 * i + j, {(j & 1) ? 0u : 2 * bias});
+	}
+	U q = mult(power<P>(n / 4, P - 2), power<P>(radix, 5 + (std::countr_zero(s) - 3) / 2));
+	last_layer(out, s, q);
+}
+}
+#pragma GCC pop_options
+#endif
+
 #line 6 "components/convolution_mod_mixed.hpp"
 
 #if CP_GCC_LINUX64
@@ -2592,10 +2845,17 @@ inline Vec half(Vec x) {
 			x, _mm256_and_si256(_mm256_sub_epi32(integer(0), _mm256_and_si256(x, integer(1))), integer(mod))),
 		1);
 }
-constexpr int delta = int(prime) - int(mod);
+constexpr Word medium_prime = ntt_mod_detail::medium_ntt::P;
+constexpr double medium_bound = 8.1e20, gaussian_bound = 6.8e17, direct_bound = 2.4e13;
+static_assert(180 * 0x1p-53 * direct_bound < 0.5);
+static_assert(180 * 0x1p-53 * gaussian_bound * (31348 + 3943) < prime / 2);
+static_assert(180 * 0x1p-53 * medium_bound < medium_prime / 2);
+static_assert(179 * 0x1p-53 * 2.5e22 < prime / 2);
+static_assert(medium_bound / medium_prime + 4 < 0x1p46);
+static_assert(mod % 4 == 3 && 4ULL * mod < 0x100000000ULL);
 constexpr double round_bias = 0x1.8p52;
 static_assert(4.65e22 / prime + 2 < 0x1p46);
-static_assert(double(-delta) / mod * 0x1p46 < 0x1p37 && 2 * mod < (1u << 31));
+static_assert(2 * mod < (1u << 31));
 struct Quotients {
 	Doubles raw, multiple;
 };
@@ -2623,39 +2883,78 @@ inline Vec narrow(Doubles a, Doubles b) {
 	return _mm256_permute4x64_epi64(_mm256_castps_si256(f), 0xd8);
 }
 #endif
-inline Quotients quotients(Doubles x, Part low, Doubles &err) {
+template <Word p, bool check> inline Quotients quotients(Doubles x, Part low, Doubles &err) {
 	const auto r = expand(low), bias = real(round_bias);
-	const auto rounded = madd(x - r, real(1. / prime), bias), q = rounded - bias;
-	check_error(err, x, q, r);
-	return {rounded, madd(q, real(double(delta) / mod), bias)};
+	const auto rounded = madd(x - r, real(1. / p), bias), q = rounded - bias;
+	if constexpr (check) check_error(err, x, q, r);
+	return {rounded, madd(x, real(1. / mod), bias)};
 }
-template <bool twice> inline Vec reduce(Vec r, Vec q, Vec k) {
-	auto d = _mm256_add_epi32(r, _mm256_mullo_epi32(q, integer(delta)));
-	d = _mm256_sub_epi32(d, _mm256_mullo_epi32(k, integer(mod)));
+template <int scale> inline Vec finish(Vec x, Vec y) {
+	auto d = _mm256_sub_epi32(x, _mm256_mullo_epi32(y, integer(mod)));
 	d = _mm256_min_epu32(d, _mm256_add_epi32(d, integer(mod)));
-	d = _mm256_min_epu32(d, _mm256_sub_epi32(d, integer(mod)));
-	if constexpr (twice) return half(d);
+	if constexpr (scale == 2) {
+		auto q = _mm256_mullo_epi32(_mm256_and_si256(d, integer(3)), integer(mod));
+		return _mm256_srli_epi32(_mm256_add_epi32(d, q), 2);
+	}
+	if constexpr (scale == 1) return half(d);
 	return d;
 }
-template <bool twice> inline void recover(Word *lo, Word *hi, Doubles x, Doubles y, Doubles &err) {
-	const auto r = load_part(lo), s = load_part(hi);
-	const auto u = quotients(x, r, err), v = quotients(y, s, err);
+template <int scale, Word p> inline Vec reduce(Vec r, Vec q, Vec k) {
+	return finish<scale>(_mm256_add_epi32(r, _mm256_mullo_epi32(q, integer(p))), k);
+}
+template <int scale, Word p = prime, bool check = true>
+inline void recover(Word *lo, Word *hi, Doubles x, Doubles y, Doubles &err) {
+	const auto r = p == 1 ? Part{} : load_part(lo), s = p == 1 ? Part{} : load_part(hi);
+	const auto u = quotients<p, check>(x, r, err), v = quotients<p, check>(y, s, err);
 #if defined(__AVX512F__) && defined(__AVX512DQ__)
-	_mm256_store_si256(reinterpret_cast<Vec *>(lo), reduce<twice>(r, narrow(u.raw), narrow(u.multiple)));
-	_mm256_store_si256(reinterpret_cast<Vec *>(hi), reduce<twice>(s, narrow(v.raw), narrow(v.multiple)));
+	_mm256_store_si256(reinterpret_cast<Vec *>(lo), reduce<scale, p>(r, narrow(u.raw), narrow(u.multiple)));
+	_mm256_store_si256(reinterpret_cast<Vec *>(hi), reduce<scale, p>(s, narrow(v.raw), narrow(v.multiple)));
 #else
-	auto d = reduce<twice>(_mm256_set_m128i(s, r), narrow(u.raw, v.raw), narrow(u.multiple, v.multiple));
+	auto d = reduce<scale, p>(_mm256_set_m128i(s, r), narrow(u.raw, v.raw), narrow(u.multiple, v.multiple));
 	_mm_store_si128(reinterpret_cast<Part *>(lo), _mm256_castsi256_si128(d));
 	_mm_store_si128(reinterpret_cast<Part *>(hi), _mm256_extracti128_si256(d, 1));
 #endif
 }
-template <bool twice> bool combine(Word *a, fft::Buffer approx, std::size_t n) {
+template <int scale> [[gnu::always_inline]] inline void gaussian_pair(Word *lo, Word *hi, Doubles x, Doubles y) {
+	constexpr int a = 31348, b = 3943;
+	static_assert(a * a + b * b == int(prime));
+	static_assert((a + std::uint64_t(b) * ntt_mod_detail::large998::root4) % prime == 0);
+	const auto r = load_part(lo);
+	const auto t = x - expand(r), bias = real(round_bias);
+	const auto u = madd(madd(t, real(a), y * real(b)), real(1. / prime), bias);
+	const auto v = madd(madd(y, real(a), t * real(-b)), real(1. / prime), bias);
+	const auto k = madd(x, real(1. / mod), bias), l = madd(y, real(1. / mod), bias);
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+	Vec p = _mm256_add_epi32(
+		r, _mm256_sub_epi32(_mm256_mullo_epi32(narrow(u), integer(a)), _mm256_mullo_epi32(narrow(v), integer(b))));
+	Vec q = _mm256_add_epi32(_mm256_mullo_epi32(narrow(u), integer(b)), _mm256_mullo_epi32(narrow(v), integer(a)));
+	_mm256_store_si256(reinterpret_cast<Vec *>(lo), finish<scale>(p, narrow(k)));
+	_mm256_store_si256(reinterpret_cast<Vec *>(hi), finish<scale>(q, narrow(l)));
+#else
+	Vec z = narrow(u, v);
+	Vec d = _mm256_add_epi32(
+		_mm256_mullo_epi32(z, integer(a)),
+		_mm256_mullo_epi32(_mm256_permute2f128_si256(z, z, 1), _mm256_setr_epi32(-b, -b, -b, -b, b, b, b, b)));
+	d = _mm256_add_epi32(d, _mm256_zextsi128_si256(r));
+	d = finish<scale>(d, narrow(k, l));
+	_mm_store_si128(reinterpret_cast<Part *>(lo), _mm256_castsi256_si128(d));
+	_mm_store_si128(reinterpret_cast<Part *>(hi), _mm256_extracti128_si256(d, 1));
+#endif
+}
+template <int scale, Word p = prime, bool check = p == prime>
+bool combine(Word *a, fft::Buffer first, fft::Buffer second, std::size_t n) {
+	static_assert(!check || p == prime);
 	Doubles error = real(0);
 	const auto s = real(4. / n), t = real(2.8284271247461901 / n);
 	for (std::size_t i = 0; i < n / 2; i += fft::lanes) {
-		auto x = fft::get(approx + 2 * i), y = fft::get(approx + n + 2 * i), u = x + y, v = x - y;
-		recover<twice>(a + i, a + i + n, u.r * s, u.i * s, error);
-		recover<twice>(a + i + n / 2, a + i + n + n / 2, (v.r + v.i) * t, (v.i - v.r) * t, error);
+		auto x = fft::get(first + 2 * i), y = fft::get(second + 2 * i), u = x + y, v = x - y;
+		if constexpr (p == 0) {
+			gaussian_pair<scale>(a + i, a + i + n, u.r * s, u.i * s);
+			gaussian_pair<scale>(a + i + n / 2, a + i + n + n / 2, (v.r + v.i) * t, (v.i - v.r) * t);
+		} else {
+			recover<scale, p, check>(a + i, a + i + n, u.r * s, u.i * s, error);
+			recover<scale, p, check>(a + i + n / 2, a + i + n + n / 2, (v.r + v.i) * t, (v.i - v.r) * t, error);
+		}
 	}
 #if defined(__AVX512F__) && defined(__AVX512DQ__)
 	return !_mm512_cmp_pd_mask(error, real(residual_limit), _CMP_GE_OQ);
@@ -2712,6 +3011,52 @@ template <bool twice> void undo(Word *a, std::size_t n) {
 	}
 }
 
+[[gnu::noinline]] inline void gaussian_product(const Word *a, const Word *b, Word *out, Word n) {
+	using namespace ntt_mod_detail::large998;
+	const U s = n / 4;
+	U *work = out + n + 16;
+	Engine<> eng{::new (static_cast<void *>(work + n + 16)) Factor[n / 4]};
+	eng.init(n / 4);
+	constexpr U w = power(3, (P - 1) / 16), t = mult(w, root4);
+	constexpr Factor v0 = Factor::make(mult(root8, radix)), v1 = Factor::make(w), v2 = Factor::make(t);
+	auto prepare = [&](const U *__restrict__ src, U *__restrict__ dst) __attribute__((target("avx2"))) {
+		for (U j = 0; j < s; j += lanes) {
+			W x = load_wide(src + j), y = load_wide(src + j + s), z = v0(load_wide(src + j + 2 * s)),
+			  h = v0(load_wide(src + j + 3 * s));
+			W u = shrink(x + z), v = shrink(x - z), p = v1(y + h), r = v2(y - h);
+			store(dst + j, u + p);
+			store(dst + s + j, u - p);
+			store(dst + 2 * s + j, v + r);
+			store(dst + 3 * s + j, v - r);
+		}
+	};
+	const U e = 31 + 3 * ((std::countr_zero(s) - 11) / 2);
+	const U q = P - mult(power(n / 8, P - 2), power(radix, e));
+	const U iq = mult(power(q, P - 2), radix);
+	const U u = add(midpoint, mult(iq, P - bias)), v = add(midpoint, mult(iq, mult(root8, bias)));
+	prepare(a, out);
+	prepare(b, work);
+	for (U i = 0; i < 2; i++) {
+		U alpha = scale_value(0, root8), shift = i ? P - alpha : alpha, f = i ? t : w;
+		U a1 = shift_value(shift), a2 = scale_value(shift, mult(f, inverse_radix));
+		U b1 = unshift(ntt_mod_detail::large998::half(i ? add(u, v) : sub(u, v))), b2 = sub(midpoint, mult(f, b1));
+		eng.solve(out + 2 * i * s, work + 2 * i * s, s, 8 + 2 * i,
+				  {add(a1, a2), ntt_mod_detail::large998::half(sub(b1, b2))});
+		eng.solve(out + (2 * i + 1) * s, work + (2 * i + 1) * s, s, 9 + 2 * i,
+				  {sub(a1, a2), ntt_mod_detail::large998::half(add(b1, b2))});
+	}
+	const Factor q0 = Factor::make(q), q1 = Factor::make(mult(q, root8_cubed)), r0 = eng.g(2).w, r1 = eng.g(2).t;
+	for (U i = 0; i < s; i += lanes) {
+		W a0 = load_wide(out + i), a1 = load_wide(out + s + i), a2 = load_wide(out + 2 * s + i),
+		  a3 = load_wide(out + 3 * s + i);
+		W x = shrink(a0 + a1), y = r0(a1 - a0), z = shrink(a2 + a3), h = r1(a3 - a2);
+		store(out + i, q0(x + z));
+		store(out + i + s, q0(y + h));
+		store(out + i + 2 * s, q1(z - x));
+		store(out + i + 3 * s, q1(h - y));
+	}
+}
+
 [[gnu::noinline]] inline void low_product(const Word *a, const Word *b, Word *out, Word n) {
 	using namespace ntt_mod_detail::large998;
 	static_assert(P == prime);
@@ -2719,8 +3064,8 @@ template <bool twice> void undo(Word *a, std::size_t n) {
 	U *work = out + 2 * n + 16;
 	Engine<> eng{::new (static_cast<void *>(work + n + 16)) Factor[n / 8]};
 	eng.init(n / 8);
-	const U e = 31 + 3 * ((std::countr_zero(s) - 11) / 2);
-	Head head(P - mult(power(n / 4, P - 2), power(radix, e)));
+	const U e = 30 + 3 * ((std::countr_zero(s) - 11) / 2);
+	Head head(P - mult(power(n / 4, P - 2), power(radix, e)), 0);
 	constexpr Factor v0 = Factor::make(mult(root4, radix)), v1 = Factor::make(root4), v2 = Factor::make(root8),
 					 v3 = Factor::make(root8_cubed);
 	for (U i = 0; i < 2; i++) {
@@ -2745,17 +3090,51 @@ template <bool twice> void undo(Word *a, std::size_t n) {
 		prepare(b, work);
 		for (U j = 0; j < 4; j++) eng.solve(p + j * s, work + j * s, s, 4 * i + j, head.before[4 * i + j]);
 	}
-	leave8(out, s, head.sc, head.si);
+	leave8<false>(out, s, head.sc, head.si);
 }
-template <bool twice> bool run(Word *left, Word *right, Word *out, Word *scratch, std::size_t n) {
-	const double x = center<twice>(left, n), y = center<false>(right, n);
-	if (x * y <= norm_product_squared_limit) {
-		fft::approximate(left, right, {out}, {scratch}, n);
-		low_product(left, right, out, n);
-		if (combine<twice>(out, {scratch}, n)) return true;
+template <bool twice, bool compact> bool run(Word *left, Word *right, Word *out, Word *scratch, std::size_t n) {
+	const double x = center<twice>(left, n);
+	bool twice_right = twice && x <= medium_bound && right[0] > mod / 3 && right[0] < 2 * mod / 3;
+	double y = twice_right ? center<true>(right, n) : center<false>(right, n);
+	if (twice_right && x * y > medium_bound * medium_bound) {
+		undo<true>(right, n);
+		twice_right = false;
+		y = center<false>(right, n);
 	}
-	undo<twice>(left, n);
-	undo<false>(right, n);
+	const double bound = x * y;
+	if (bound <= norm_product_squared_limit) {
+		const bool direct = bound <= direct_bound * direct_bound;
+		const bool gaussian = bound <= gaussian_bound * gaussian_bound;
+		const bool medium = bound <= medium_bound * medium_bound;
+		fft::Buffer first{compact ? out + 2 * n : scratch}, second = compact ? fft::Buffer{scratch} : first + n;
+		if constexpr (!compact) fft::approximate(left, right, {out}, first, n);
+		if (!direct) {
+			if (gaussian) gaussian_product(left, right, out, n);
+			else if (medium)
+				ntt_mod_detail::medium_ntt::multiply(left, right, out, n);
+			else
+				low_product(left, right, out, n);
+		}
+		if constexpr (compact) fft::approximate<true>(left, right, {left}, first, n);
+		if (direct) {
+			if (twice_right) return combine<2, 1>(out, first, second, n);
+			return combine<twice, 1>(out, first, second, n);
+		}
+		if (gaussian) {
+			if (twice_right) return combine<2, 0>(out, first, second, n);
+			return combine<twice, 0>(out, first, second, n);
+		}
+		if (medium) {
+			if (twice_right) return combine<2, medium_prime>(out, first, second, n);
+			return combine<twice, medium_prime>(out, first, second, n);
+		}
+		if (bound <= 6.2e44) return combine<twice, prime, false>(out, first, second, n);
+		if (combine<twice>(out, first, second, n)) return true;
+	}
+	if constexpr (!compact) {
+		undo<twice>(left, n);
+		undo<false>(right, n);
+	}
 	return false;
 }
 [[gnu::noinline]] inline void blocks(Word *large, const Word *small, Word total, Word m) {
@@ -2822,11 +3201,13 @@ struct Product {
 	static void multiply_blocks(Word *large, const Word *small, std::size_t n, std::size_t m) {
 		blocks(large, small, n, m);
 	}
+	template <bool compact = false>
 	static bool multiply(Word *left, Word *right, Word *out, Word *scratch, std::size_t n) {
 		if (_MM_GET_ROUNDING_MODE() != _MM_ROUND_NEAREST) return false;
 		bool twice = true;
 		for (int i = 0; i < 4; ++i) twice &= left[i] > mod / 3 && left[i] < 2 * mod / 3;
-		return twice ? run<true>(left, right, out, scratch, n) : run<false>(left, right, out, scratch, n);
+		return twice ? run<true, compact>(left, right, out, scratch, n)
+					 : run<false, compact>(left, right, out, scratch, n);
 	}
 };
 }
@@ -4250,7 +4631,7 @@ inline void write_residues(FastOutput &output, std::span<const unsigned> values)
 }
 }
 
-#line 8 "test/convolution_mod.test.cpp"
+#line 9 "test/convolution_mod.test.cpp"
 
 #line 1 "test/fixtures/convolution_input.hpp"
 
@@ -4507,7 +4888,7 @@ struct Input {
 }
 #endif
 
-#line 10 "test/convolution_mod.test.cpp"
+#line 11 "test/convolution_mod.test.cpp"
 
 #if CP_GCC_LINUX64
 static bool mapped() {
@@ -4517,11 +4898,14 @@ static bool mapped() {
 	const unsigned n = input.n, m = input.m;
 	if (!Dense::fits(n, m)) return false;
 	Dense plan(n, m);
-	auto *left = plan.large(), *right = plan.small();
-	if (n < m) std::swap(left, right);
-	if (!input.read<true>(left, right)) return false;
+	const auto *result = plan.read_product([&](unsigned *left, unsigned *right) {
+		if (n < m) std::swap(left, right);
+		return input.read<true>(left, right);
+	});
+	if (!result) return false;
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	FastOutput output;
-	fast_io_detail::write_residues(output, {plan.multiply(), n + m - 1});
+	fast_io_detail::write_residues(output, {result, n + m - 1});
 	return true;
 }
 #endif

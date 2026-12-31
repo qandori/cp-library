@@ -4,6 +4,7 @@
 #include "../components/fast_io_residues.hpp"
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <vector>
 
 #include "fixtures/convolution_input.hpp"
@@ -16,11 +17,14 @@ static bool mapped() {
 	const unsigned n = input.n, m = input.m;
 	if (!Dense::fits(n, m)) return false;
 	Dense plan(n, m);
-	auto *left = plan.large(), *right = plan.small();
-	if (n < m) std::swap(left, right);
-	if (!input.read<true>(left, right)) return false;
+	const auto *result = plan.read_product([&](unsigned *left, unsigned *right) {
+		if (n < m) std::swap(left, right);
+		return input.read<true>(left, right);
+	});
+	if (!result) return false;
+	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	FastOutput output;
-	fast_io_detail::write_residues(output, {plan.multiply(), n + m - 1});
+	fast_io_detail::write_residues(output, {result, n + m - 1});
 	return true;
 }
 #endif

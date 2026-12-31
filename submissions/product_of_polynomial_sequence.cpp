@@ -1752,7 +1752,7 @@ _Pragma("GCC target(\"avx2\")")
 using U = unsigned;
 using V = U __attribute__((vector_size(32)));
 using L = unsigned long long __attribute__((vector_size(32)));
-constexpr U P = 998244353, radix = 65536, midpoint = 32768, quotient = (P - 1) / radix, neg_inverse = P - 2;
+constexpr U P = 998244353, radix = 65536, midpoint = 32768, quotient = (P - 1) / radix;
 constexpr U mult(U a, U b) { return std::uint64_t(a) * b % P; }
 constexpr U power(U a, U n) {
 	U r = 1;
@@ -1764,11 +1764,11 @@ inline V broadcast(U x) { return V(_mm256_set1_epi32(x)); }
 inline V load(const U *p) { return V(_mm256_load_si256((const __m256i *)p)); }
 inline void store(U *p, V x) { _mm256_store_si256((__m256i *)p, __m256i(x)); }
 inline V dot(V x, V y) { return V(_mm256_madd_epi16(__m256i(x), __m256i(y))); }
-inline V shrink(V x) { return dot(x ^ midpoint, broadcast(radix * 2 - quotient)); }
+template <U modulus = P> inline V shrink(V x) { return dot(x ^ midpoint, broadcast(radix * 2 - modulus / radix)); }
 inline V fold(V x) { return x - V(_mm256_sign_epi32(_mm256_set1_epi32(P), __m256i(x))); }
 constexpr U bias = P / 2;
 constexpr U root4 = power(3, (P - 1) / 4), root8 = power(3, (P - 1) / 8), root8_cubed = mult(root8, root4);
-constexpr U center(U a) { return a > bias ? a - P : a; }
+template <U modulus = P> constexpr U center(U a) { return a > modulus / 2 ? a - modulus : a; }
 
 inline V multiply_factor(V x, V lo, V hi) {
 	x ^= midpoint;
@@ -1798,8 +1798,8 @@ constexpr std::size_t lanes = sizeof(W) / sizeof(U);
 
 struct Factor {
 	U lo, hi;
-	static constexpr Factor make(U r) {
-		U a = center(r), b = center(mult(r, radix));
+	template <U modulus = P> static constexpr Factor make(U r) {
+		U a = center<modulus>(r), b = center<modulus>(std::uint64_t(r) * radix % modulus);
 		return {U(std::uint16_t(a)) + (b << 16), ((a + midpoint) >> 16) | ((b + midpoint) & 0xffff0000)};
 	}
 	template <class T> T operator()(T x) const { return multiply_factor(x, T{} + lo, T{} + hi); }
@@ -1811,8 +1811,9 @@ struct Factor {
 struct Node {
 	Factor v, w, t;
 };
-inline V shift(V x, U r) {
-	return dot(V(_mm256_add_epi16(__m256i(x), _mm256_set1_epi32(r + midpoint))), broadcast(radix * 2 - quotient));
+template <U modulus = P> inline V shift(V x, U r) {
+	return dot(V(_mm256_add_epi16(__m256i(x), _mm256_set1_epi32(r + midpoint))),
+			   broadcast(radix * 2 - modulus / radix));
 }
 struct Row {
 	V x, y, z, t;
@@ -1853,8 +1854,11 @@ template <bool unscaled = false>
 	}
 }
 inline L mul32(V x, V y) { return L(_mm256_mul_epi32(__m256i(x), __m256i(y))); }
-inline L reduce(L a) { return a + mul32(V(mul32(V(a), broadcast(neg_inverse))), broadcast(P)); }
-[[gnu::always_inline]] inline V product(const U *a, const U *b) {
+template <U modulus = P> inline L reduce(L a) {
+	static_assert(modulus % radix == 1);
+	return a + mul32(V(mul32(V(a), broadcast(modulus - 2))), broadcast(modulus));
+}
+template <U modulus> [[gnu::always_inline]] inline V raw_product(const U *a, const U *b) {
 	L x{}, y{};
 #pragma GCC unroll 8
 	for (int i = 0; i < 8; i++) {
@@ -1862,8 +1866,9 @@ inline L reduce(L a) { return a + mul32(V(mul32(V(a), broadcast(neg_inverse))), 
 		x += mul32(u, V(_mm256_loadu_si256((const __m256i *)(b + 8 - i))));
 		y += mul32(u, V(_mm256_loadu_si256((const __m256i *)(b + 9 - i))));
 	}
-	return fold(V(_mm256_blend_epi32(__m256i(reduce(x) >> 32), __m256i(reduce(y)), 0xaa)));
+	return V(_mm256_blend_epi32(__m256i(reduce<modulus>(x) >> 32), __m256i(reduce<modulus>(y)), 0xaa));
 }
+[[gnu::always_inline]] inline V product(const U *a, const U *b) { return fold(raw_product<P>(a, b)); }
 [[gnu::always_inline]] inline void finish_leaf(U *a, const U *l, const U *b, Node n, Node r) {
 	V x = product(l, b), y = product(l + 8, b + 16), z = product(l + 16, b + 32), t = product(l + 24, b + 48);
 	V p = n.w(x - y + midpoint), q = shrink(x + y), u = n.t(z - t + midpoint), v = shrink(z + t);
@@ -1909,9 +1914,9 @@ constexpr U inverse_radix = P - quotient;
 constexpr U unshift(U y) { return mult(radix, sub(y, bias)); }
 constexpr U shift_value(U x) { return add(mult(inverse_radix, x), bias); }
 constexpr U scale_value(U x, U v) { return add(mult(sub(x, midpoint), v), bias); }
-constexpr U value(Factor k) {
+template <U modulus = P> constexpr U value(Factor k) {
 	int x = std::int16_t(k.lo) + std::int16_t(k.hi) * int(radix);
-	return x < 0 ? x + P : x;
+	return x < 0 ? x + modulus : x;
 }
 constexpr Factor unscaled(Factor k) { return Factor::make(mult(value(k), radix)); }
 struct Shift {
@@ -2175,14 +2180,15 @@ template <bool square = false> struct Engine {
 		}
 		backward.inverse(a, s);
 	}
-	void init(U len) {
-		r[0] = Factor::make(1);
+	template <U modulus = P, U initial = 1> void init(U len) {
+		static_assert(modulus == P || modulus == 33292289);
+		r[0] = Factor::make<modulus>(initial);
 		for (U k = 1; k < len; k *= 2) {
-			U w = power(3, (P - 1) / (4 * k));
-			auto step = Factor::make(mult(w, radix));
+			U w = ntt_mod_detail::power<modulus>(3, (modulus - 1) / (4 * k));
+			auto step = Factor::make<modulus>(std::uint64_t(w) * radix % modulus);
 			if (k < 4) {
 				for (U i = 0; i < k; i++) {
-					r[i + k] = Factor::make(mult(value(r[i]), w));
+					r[i + k] = Factor::make<modulus>(std::uint64_t(value<modulus>(r[i])) * w % modulus);
 				}
 				continue;
 			}
@@ -2195,9 +2201,9 @@ template <bool square = false> struct Engine {
 				V data;
 				std::memcpy(&data, r + i, sizeof(data));
 				auto x = transpose(data);
-				V v = dot(x, broadcast(step.hi)) + shrink(dot(x, broadcast(step.lo)));
-				v = V(_mm256_min_epu32(__m256i(v), __m256i(v + P)));
-				V result = transpose((v + (midpoint - bias)) ^ midpoint);
+				V v = dot(x, broadcast(step.hi)) + shrink<modulus>(dot(x, broadcast(step.lo)));
+				v = V(_mm256_min_epu32(__m256i(v), __m256i(v + modulus)));
+				V result = transpose((v + (midpoint - modulus / 2)) ^ midpoint);
 				std::memcpy(r + k + i, &result, sizeof(result));
 			}
 		}
@@ -2247,9 +2253,10 @@ template <bool full = true> [[gnu::noinline]] void enter4(U *a, std::size_t s) {
 struct Head {
 	Shift before[8];
 	Factor sc, si;
-	explicit Head(U q) : sc(Factor::make(mult(q, radix))), si(Factor::make(mult(mult(q, root4), radix))) {
+	explicit Head(U q, U offset = midpoint)
+		: sc(Factor::make(mult(q, radix))), si(Factor::make(mult(mult(q, root4), radix))) {
 		U iq0 = power(q, P - 2);
-		U sum = add(midpoint, mult(iq0, sub(midpoint, bias)));
+		U sum = add(midpoint, mult(iq0, sub(offset, bias)));
 		U z = add(midpoint, mult(iq0, P - bias)), t = add(midpoint, mult(mult(iq0, P - root4), P - bias));
 		U target[] = {sum, 0, half(sub(z, t)), half(add(z, t))};
 		U alpha = scale_value(0, root4);
@@ -2263,7 +2270,7 @@ struct Head {
 		}
 	}
 };
-[[gnu::noinline]] inline void leave8(U *a, std::size_t s, Factor q, Factor qi) {
+template <bool canonical = true> [[gnu::noinline]] inline void leave8(U *a, std::size_t s, Factor q, Factor qi) {
 	constexpr Factor v0 = Factor::make(P - 1), v1 = Factor::make(root4), v2 = Factor::make(root8_cubed),
 	                 v3 = Factor::make(root8);
 	for (std::size_t j = 0; j < s; j += lanes) {
@@ -2274,6 +2281,7 @@ struct Head {
 		auto save = [&](U i, W x, W y, W z, W t) {
 			W p = q(x + y), r = q(x - y), u = q(z + t), v = qi(t - z);
 			auto canon = [&](W x) {
+				if constexpr (!canonical) return x;
 				x = shrink(x);
 				return minimum(x, x + P);
 			};
@@ -3907,24 +3915,12 @@ template <class Hybrid> class DenseProduct {
 		return 4 * stride + extra + ntt_mod_detail::Blocked<P, 5>::table_words(length);
 	}
 
-public:
-	static bool fits(std::size_t n, std::size_t m) {
-		const auto size = n + m - 1;
-		return size > (1 << 13) && size <= limit && __builtin_cpu_supports("avx2") &&
-			   (std::max(n, m) / 8 < std::min(n, m) || use_blocks(std::max(n, m), std::min(n, m)));
-	}
-	DenseProduct(std::size_t a, std::size_t b)
-		: n(std::max(a, b)), m(std::min(a, b)), length(std::bit_ceil(n + m - 1)), blocked(use_blocks(n, m)),
-		  stride(length + (mixed(n, length) ? 0 : 16)), extra(n > length / 2 ? length / 2 : 0),
-		  storage(fps_detail::allocate_fps_words(words())) {
-		assert(fits(n, m));
-		if (blocked) return;
+	void pad() {
 		std::fill(large() + n, small(), 0);
 		std::fill(small() + m, small() + length / 2, 0);
 	}
-	Word *large() { return blocked ? storage.get() : storage.get() + 2 * stride; }
-	Word *small() { return large() + small_offset(); }
-	[[gnu::target("avx2")]] const Word *multiply() {
+
+	template <class Read> [[gnu::target("avx2")]] const Word *multiply_impl(Read &&refill) {
 		auto *x = storage.get();
 		if (constant(large(), n) && constant(small(), m)) {
 			constant_product(x, std::uint64_t(large()[0]) * small()[0] % mod);
@@ -3936,21 +3932,58 @@ public:
 				return x;
 			}
 		}
+		pad();
 		auto *y = x + stride, *z = large(), *work = z + stride + extra, *table = work + stride;
 		if constexpr (!std::is_void_v<Hybrid>)
-			if (mixed(n, length) && Hybrid::multiply(large(), small(), x, work, length / 2)) return x;
+			if (mixed(n, length)) {
+				constexpr bool compact = !std::is_null_pointer_v<std::remove_reference_t<Read>>;
+				if constexpr (compact) {
+					if (length == limit) {
+						constexpr std::size_t page = (1u << 21) / sizeof(Word);
+						for (std::size_t i = 0; i < 4 * length; i += page)
+							if (i < 2 * stride || i >= 3 * stride) static_cast<volatile Word *>(x)[i] = 0;
+					}
+				}
+				if (Hybrid::template multiply<compact>(large(), small(), x, work, length / 2)) return x;
+				if constexpr (compact) {
+					if (!refill(large(), small())) return nullptr;
+					pad();
+				}
+			}
 		product<P, 5, Q, R>(x, work, table);
 		product<Q, 3, P, R>(y, work, table);
 		product<R, 11, P, Q>(z, work, table);
 		combine<P, Q, R>(x, y, z, (n + m + 6) / 8 * 8);
 		return x;
 	}
+
+public:
+	static bool fits(std::size_t n, std::size_t m) {
+		const auto size = n + m - 1;
+		return size > (1 << 13) && size <= limit && __builtin_cpu_supports("avx2") &&
+			   (std::max(n, m) / 8 < std::min(n, m) || use_blocks(std::max(n, m), std::min(n, m)));
+	}
+	DenseProduct(std::size_t a, std::size_t b)
+		: n(std::max(a, b)), m(std::min(a, b)), length(std::bit_ceil(n + m - 1)), blocked(use_blocks(n, m)),
+		  stride(length + (mixed(n, length) ? 0 : 16)), extra(n > length / 2 ? length / 2 : 0),
+		  storage(fps_detail::allocate_fps_words(words())) {
+		assert(fits(n, m));
+	}
+	Word *large() { return blocked ? storage.get() : storage.get() + 2 * stride; }
+	Word *small() { return large() + small_offset(); }
+	const Word *multiply() { return multiply_impl(nullptr); }
+	template <class Read> const Word *read_product(Read &&read) {
+		if (!read(large(), small())) return nullptr;
+		return multiply_impl(read);
+	}
 	template <class T> static std::vector<Word> run(const std::vector<T> &a, const std::vector<T> &b) {
 		assert(a.size() >= b.size());
 		DenseProduct plan(a.size(), b.size());
-		for (std::size_t i = 0; i < a.size(); ++i) plan.large()[i] = ntt_mod_detail::residue<T>(a[i], mod);
-		for (std::size_t i = 0; i < b.size(); ++i) plan.small()[i] = ntt_mod_detail::residue<T>(b[i], mod);
-		const auto *values = plan.multiply();
+		const auto *values = plan.read_product([&](Word *l, Word *r) {
+			for (std::size_t i = 0; i < a.size(); ++i) l[i] = ntt_mod_detail::residue<T>(a[i], mod);
+			for (std::size_t i = 0; i < b.size(); ++i) r[i] = ntt_mod_detail::residue<T>(b[i], mod);
+			return true;
+		});
 		return {values, values + (a.size() + b.size() - 1)};
 	}
 };

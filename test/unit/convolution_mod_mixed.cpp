@@ -38,9 +38,77 @@ static void check(std::size_t n) {
 		std::fill(b.begin(), b.end(), mixed::mod / 2);
 		a[0] = 1;
 		run(false);
+		MixedBackend::Dense plan(n, n);
+		int reads = 0;
+		const auto *ptr = plan.read_product([&](unsigned *l, unsigned *r) {
+			++reads;
+			std::copy(a.begin(), a.end(), l);
+			std::copy(b.begin(), b.end(), r);
+			return reads == 1;
+		});
+		assert(!ptr && reads == 2);
 		std::fill(a.begin(), a.end(), mixed::mod / 4);
 		std::fill_n(a.begin(), 4, mixed::mod / 2);
 		run(false);
+	}
+}
+
+static void check_ranges() {
+	constexpr int n = 32768;
+	using namespace mixed;
+	if (!Product::enabled(n)) return;
+	std::mt19937_64 rng(7743);
+	std::vector<unsigned> a(n - 11), b(n - 23);
+	MixedBackend::Dense plan(a.size(), b.size());
+	for (unsigned scale : {0, 1, 2}) {
+		for (unsigned width : {1, 1000, 16384, 27055, 27080, 4555000, 4556000, 43200000, 157220000, 157260000}) {
+			auto assign = [&](auto &v, bool twice) {
+				for (auto &x : v) {
+					x = rng() & 1 ? mod - width : width;
+					if (twice) x = (x + (x & 1) * mod) / 2;
+				}
+			};
+			assign(a, scale >= 1);
+			assign(b, scale >= 2);
+			const auto reference = CrtProduct::run(a, b);
+			assert(convolution_mod(a, b, mod) == reference);
+			const auto *compact = plan.read_product([&](unsigned *l, unsigned *r) {
+				std::copy(a.begin(), a.end(), l);
+				std::copy(b.begin(), b.end(), r);
+				return true;
+			});
+			assert(compact && std::equal(reference.begin(), reference.end(), compact));
+			std::copy(a.begin(), a.end(), plan.large());
+			std::copy(b.begin(), b.end(), plan.small());
+			const auto *values = plan.multiply();
+			assert(std::equal(reference.begin(), reference.end(), values));
+		}
+	}
+}
+template <int scale> [[gnu::target("avx2,fma")]] static void check_gaussian() {
+	using namespace mixed;
+	constexpr unsigned length = fft::lanes * 2;
+	alignas(64) unsigned coeff[length], expected[length];
+	std::mt19937_64 rng(7081);
+	for (unsigned j = 0; j < 1024; j++) {
+		Doubles x{}, y{};
+		auto reference = [](std::int64_t t) {
+			unsigned u = (t % mod + mod) % mod;
+			for (int i = 0; i < scale; i++) u = (u + (u & 1) * mod) / 2;
+			return u;
+		};
+		auto gen = [&]() { return std::int64_t(rng() % 1300000000000000000ULL) - 650000000000000000LL; };
+		for (unsigned i = 0; i < fft::lanes; i++) {
+			auto l = gen(), h = gen();
+			auto r = (l % prime + (h % prime) * std::int64_t(ntt_mod_detail::large998::root4)) % prime;
+			coeff[i] = r;
+			expected[i] = reference(l);
+			expected[i + fft::lanes] = reference(h);
+			x[i] = double(l) + (j & 1 ? 12000. : -12000.);
+			y[i] = double(h) + (j & 2 ? 12000. : -12000.);
+		}
+		gaussian_pair<scale>(coeff, coeff + fft::lanes, x, y);
+		assert(std::equal(coeff, coeff + length, expected));
 	}
 }
 
@@ -75,7 +143,7 @@ static void check_blocks() {
 	assert(!mixed::Product::blocked(262144, 65537));
 }
 
-template <bool twice> [[gnu::target("avx2,fma")]] static void check_recovery() {
+template <int twice, unsigned p = 998244353> [[gnu::target("avx2,fma")]] static void check_recovery() {
 	using namespace mixed;
 	constexpr unsigned width = 2 * fft::lanes;
 	alignas(64) unsigned r[width], expected[width];
@@ -87,15 +155,15 @@ template <bool twice> [[gnu::target("avx2,fma")]] static void check_recovery() {
 			constexpr long long bound = 46000000000000;
 			long long q = static_cast<long long>(rng() % (2 * bound + 1)) - bound;
 			if (rep < 4) q = (i & 1 ? 1 : -1) * (rep == 0 ? bound : rep == 1 ? 1LL << 32 : rep == 2 ? 1LL : 0LL);
-			r[i] = rep < 4 ? (i & 2 ? prime - 1 : 0) : rng() % prime;
-			auto v = __int128_t(q) * prime + r[i];
+			r[i] = rep < 4 ? (i & 2 ? p - 1 : 0) : rng() % (4 * p) - 2 * p;
+			auto v = __int128_t(q) * p + std::int32_t(r[i]);
 			if (i < fft::lanes) x[i] = static_cast<double>(v);
 			else
 				y[i - fft::lanes] = static_cast<double>(v);
 			expected[i] = (v % mod + mod) % mod;
-			if constexpr (twice) expected[i] = (expected[i] + (expected[i] & 1) * mod) / 2;
+			for (int j = 0; j < twice; j++) expected[i] = (expected[i] + (expected[i] & 1) * mod) / 2;
 		}
-		recover<twice>(r, r + fft::lanes, x, y, error);
+		recover<twice, p, p == prime>(r, r + fft::lanes, x, y, error);
 		assert(std::equal(r, r + width, expected));
 	}
 	for (unsigned i = 0; i < fft::lanes; i++) assert(error[i] < residual_limit);
@@ -107,9 +175,9 @@ template <bool twice> [[gnu::target("avx2,fma")]] static void check_recovery() {
 	auto *out = storage.get(), *scratch = out + 2 * n;
 	std::fill_n(out, 6 * n, 0u);
 	mixed::fft::Buffer approx{scratch};
-	assert(mixed::combine<false>(out, approx, n));
+	assert(mixed::combine<false>(out, approx, approx + n, n));
 	approx.store(mixed::real(n * 1e8 / 4));
-	assert(!mixed::combine<false>(out, approx, n));
+	assert(!mixed::combine<false>(out, approx, approx + n, n));
 }
 #endif
 
@@ -122,6 +190,11 @@ int main() {
 	residual();
 	check_recovery<false>();
 	check_recovery<true>();
+	check_recovery<2, mixed::medium_prime>();
+	check_ranges();
+	check_gaussian<0>();
+	check_gaussian<1>();
+	check_gaussian<2>();
 	check_blocks();
 	std::vector<long long> a(31051), b(23177);
 	std::mt19937 rng(2026);

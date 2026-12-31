@@ -370,14 +370,41 @@ template <bool product> [[gnu::noinline]] void transform_block(Buffer x, Buffer 
 		for (unsigned len = 64; len <= n; len *= 4)
 			for (unsigned i = 0; i < n; i += len) inverse_stage(x + 2 * i, len, p.at((n + i) / len));
 }
+
+[[gnu::noinline]] inline void expand_last(const unsigned *a, Buffer x, unsigned n, Factors u, Vec k) {
+	unsigned s = n / 8;
+	auto copy = [&](unsigned i, unsigned t) __attribute__((target("avx2,fma"))) {
+		auto dst = x.words + (4 * t + 2) * s;
+		for (unsigned j = 0; j < s; j += lanes) {
+			__builtin_memcpy(dst + 2 * j, a + i * s + j, 4 * lanes);
+			__builtin_memcpy(dst + 2 * j + lanes, a + (i + 4) * s + j, 4 * lanes);
+		}
+	};
+	copy(2, 0);
+	copy(3, 1);
+	copy(0, 2);
+	copy(1, 3);
+	for (unsigned j = 0; j < s; j += lanes) {
+		auto part = [&](unsigned t) __attribute__((target("avx2,fma"))) {
+			auto v = x.words + (4 * t + 2) * s + 2 * j;
+			Vec c = get(v + lanes) * k;
+			return Complex{get(v) + c, c};
+		};
+		put4(x + 2 * j, 2 * s, forward({part(2), part(3), part(0), part(1)}, u));
+	}
+}
+
+template <bool compact = false>
 inline void approximate(const unsigned *a, const unsigned *b, Buffer out, Buffer work, unsigned n) {
 	const Table &p = table();
 	for (unsigned i = 0; i < 2; ++i) {
-		Buffer x = work + n * i, y = out + 64;
+		Buffer x = work + n * i * (compact ? 2 : 1), y = compact ? (i ? out : work + 2 * n) : out + 64;
 		Factors r = p.at(2 + i);
 		Vec k = broadcast(i ? -0.7071067811865475244 : 0.7071067811865475244);
 		top8(a, x, n, r, k);
-		top8(b, y, n, r, k);
+		if (compact && i) expand_last(b, y, n, r, k);
+		else
+			top8(b, y, n, r, k);
 		for (unsigned t = 0; t < 4; ++t) {
 			const unsigned offset = t * (n / 4), j = 8 + 4 * i + t;
 			if (n == (1u << 19)) solve<65536, true>(x + offset, y + offset, j, p);

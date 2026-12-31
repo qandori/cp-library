@@ -1421,24 +1421,12 @@ template <class Hybrid> class DenseProduct {
 		return 4 * stride + extra + ntt_mod_detail::Blocked<P, 5>::table_words(length);
 	}
 
-public:
-	static bool fits(std::size_t n, std::size_t m) {
-		const auto size = n + m - 1;
-		return size > (1 << 13) && size <= limit && __builtin_cpu_supports("avx2") &&
-			   (std::max(n, m) / 8 < std::min(n, m) || use_blocks(std::max(n, m), std::min(n, m)));
-	}
-	DenseProduct(std::size_t a, std::size_t b)
-		: n(std::max(a, b)), m(std::min(a, b)), length(std::bit_ceil(n + m - 1)), blocked(use_blocks(n, m)),
-		  stride(length + (mixed(n, length) ? 0 : 16)), extra(n > length / 2 ? length / 2 : 0),
-		  storage(fps_detail::allocate_fps_words(words())) {
-		assert(fits(n, m));
-		if (blocked) return;
+	void pad() {
 		std::fill(large() + n, small(), 0);
 		std::fill(small() + m, small() + length / 2, 0);
 	}
-	Word *large() { return blocked ? storage.get() : storage.get() + 2 * stride; }
-	Word *small() { return large() + small_offset(); }
-	[[gnu::target("avx2")]] const Word *multiply() {
+
+	template <class Read> [[gnu::target("avx2")]] const Word *multiply_impl(Read &&refill) {
 		auto *x = storage.get();
 		if (constant(large(), n) && constant(small(), m)) {
 			constant_product(x, std::uint64_t(large()[0]) * small()[0] % mod);
@@ -1450,21 +1438,58 @@ public:
 				return x;
 			}
 		}
+		pad();
 		auto *y = x + stride, *z = large(), *work = z + stride + extra, *table = work + stride;
 		if constexpr (!std::is_void_v<Hybrid>)
-			if (mixed(n, length) && Hybrid::multiply(large(), small(), x, work, length / 2)) return x;
+			if (mixed(n, length)) {
+				constexpr bool compact = !std::is_null_pointer_v<std::remove_reference_t<Read>>;
+				if constexpr (compact) {
+					if (length == limit) {
+						constexpr std::size_t page = (1u << 21) / sizeof(Word);
+						for (std::size_t i = 0; i < 4 * length; i += page)
+							if (i < 2 * stride || i >= 3 * stride) static_cast<volatile Word *>(x)[i] = 0;
+					}
+				}
+				if (Hybrid::template multiply<compact>(large(), small(), x, work, length / 2)) return x;
+				if constexpr (compact) {
+					if (!refill(large(), small())) return nullptr;
+					pad();
+				}
+			}
 		product<P, 5, Q, R>(x, work, table);
 		product<Q, 3, P, R>(y, work, table);
 		product<R, 11, P, Q>(z, work, table);
 		combine<P, Q, R>(x, y, z, (n + m + 6) / 8 * 8);
 		return x;
 	}
+
+public:
+	static bool fits(std::size_t n, std::size_t m) {
+		const auto size = n + m - 1;
+		return size > (1 << 13) && size <= limit && __builtin_cpu_supports("avx2") &&
+			   (std::max(n, m) / 8 < std::min(n, m) || use_blocks(std::max(n, m), std::min(n, m)));
+	}
+	DenseProduct(std::size_t a, std::size_t b)
+		: n(std::max(a, b)), m(std::min(a, b)), length(std::bit_ceil(n + m - 1)), blocked(use_blocks(n, m)),
+		  stride(length + (mixed(n, length) ? 0 : 16)), extra(n > length / 2 ? length / 2 : 0),
+		  storage(fps_detail::allocate_fps_words(words())) {
+		assert(fits(n, m));
+	}
+	Word *large() { return blocked ? storage.get() : storage.get() + 2 * stride; }
+	Word *small() { return large() + small_offset(); }
+	const Word *multiply() { return multiply_impl(nullptr); }
+	template <class Read> const Word *read_product(Read &&read) {
+		if (!read(large(), small())) return nullptr;
+		return multiply_impl(read);
+	}
 	template <class T> static std::vector<Word> run(const std::vector<T> &a, const std::vector<T> &b) {
 		assert(a.size() >= b.size());
 		DenseProduct plan(a.size(), b.size());
-		for (std::size_t i = 0; i < a.size(); ++i) plan.large()[i] = ntt_mod_detail::residue<T>(a[i], mod);
-		for (std::size_t i = 0; i < b.size(); ++i) plan.small()[i] = ntt_mod_detail::residue<T>(b[i], mod);
-		const auto *values = plan.multiply();
+		const auto *values = plan.read_product([&](Word *l, Word *r) {
+			for (std::size_t i = 0; i < a.size(); ++i) l[i] = ntt_mod_detail::residue<T>(a[i], mod);
+			for (std::size_t i = 0; i < b.size(); ++i) r[i] = ntt_mod_detail::residue<T>(b[i], mod);
+			return true;
+		});
 		return {values, values + (a.size() + b.size() - 1)};
 	}
 };

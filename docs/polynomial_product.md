@@ -13,7 +13,7 @@ library_category: fps
 #include <vector>
 
 int main() {
-	std::vector<fps> a{{2}, {1, 1}, {1, 0, 1}};
+	std::vector<fps> a{ {2}, {1, 1}, {1, 0, 1} };
 	fps p = polynomial_product(a);
 	assert(p == fps({2, 2, 2, 2}));
 }

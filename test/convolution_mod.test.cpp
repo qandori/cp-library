@@ -6,7 +6,29 @@
 #include <cstdint>
 #include <vector>
 
+#include "fixtures/convolution_input.hpp"
+
+#if CP_GCC_LINUX64
+static bool mapped() {
+	convolution_io::Input input;
+	if (!input.header()) return false;
+	using Dense = convolution_mod_detail::MixedBackend::Dense;
+	const unsigned n = input.n, m = input.m;
+	if (!Dense::fits(n, m)) return false;
+	Dense plan(n, m);
+	auto *left = plan.large(), *right = plan.small();
+	if (n < m) std::swap(left, right);
+	if (!input.read<true>(left, right)) return false;
+	FastOutput output;
+	fast_io_detail::write_residues(output, {plan.multiply(), n + m - 1});
+	return true;
+}
+#endif
+
 int main() {
+#if CP_GCC_LINUX64
+	if (mapped()) return 0;
+#endif
 	fast_io_detail::ResidueInput input;
 	FastOutput output;
 	int n = 0, m = 0;

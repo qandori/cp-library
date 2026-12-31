@@ -4,8 +4,11 @@ documentation_of: //components/convolution_mod_fft.hpp
 library_category: components/convolution
 ---
 
-[FFT と NTT を併用する畳み込み](https://qandori.github.io/cp-library/components/convolution_mod_mixed.hpp.html) の内部部品です。`convolution_mod_detail::mixed::fft::approximate(a,b,out,work,n)` は中心化した長さ $$n$$ の 2 列を倍精度浮動小数点数で変換します。返り値は `void` です。
+[FFT と NTT を併用する畳み込み](convolution_mod_mixed.md) の内部部品です。虚数単位を $$i$$ とします。虚数単位を $$i$$ とします。複素数の実部と虚部に、それぞれ積の低次側と高次側の係数を格納します。いずれの操作も戻り値は `void` です。
 
-$$n$$ は $$2^{15},2^{17},2^{19}$$ のいずれかです。変換結果の配置は命令セットによって異なるため、バッファの割り当てと整数係数の復元は呼び出し元の `Product` に任せます。近似値をそのまま整数に丸めると誤差が残る場合があります。
+- `convolution_mod_detail::mixed::fft::approximate(a,b,out,work,n)` は、中心化した長さ $$n$$ の整数列を 2 本受け取ります。$$n$$ は $$2^{15},2^{17},2^{19}$$ のいずれかです。$$X^n=i$$ として計算し、逆変換の最後の段を残した結果を `work` に書き込みます。残りの変換と正規化は呼び出し側の `combine` で行います。
+- `transform_block<false>(x,x,h)` は長さ $$h$$ の複素数列を変換し、`x` を上書きします。$$h$$ は $$2^{12},2^{14},2^{16}$$ のいずれかです。`transform_block<true>(x,y,h)` は変換済みの `y` を使い、$$X^h=i$$ とした積を $$h$$ 倍して `x` に書き込みます。`y` は変更しません。
 
-時間は $$O(n\log n)$$、作業バッファを含む追加空間は $$O(n)$$ です。
+どちらも近似値をそのまま整数へ丸めると誤差が残る場合があります。各バッファは 64 byte 境界に配置します。回転因子の共有表は固定長で、入力長に依存しません。
+
+`approximate` の時間は $$O(n\log n)$$、バッファを含む追加空間は $$O(n)$$ です。`transform_block` の時間は $$O(h\log h)$$、入力バッファを除く追加空間は $$O(1)$$ です。

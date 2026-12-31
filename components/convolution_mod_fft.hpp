@@ -10,6 +10,7 @@
 #pragma GCC push_options
 _Pragma("GCC target(\"avx2,fma\")")
 #pragma GCC optimize("O3", "no-fast-math", "fp-contract=off")
+#pragma GCC optimize("no-unroll-loops")
 namespace convolution_mod_detail::mixed::fft {
 #if defined(__AVX512F__) && defined(__AVX512DQ__)
 using Vec = __m512d;
@@ -99,7 +100,9 @@ constexpr Root cis(double x) {
 					: Root{double(s), double(-c)};
 }
 constexpr Roots roots(double x) { return {cis(x), cis(2 * x), cis(3 * x)}; }
-[[gnu::always_inline]] inline Factors broadcast(Roots x) { return {broadcast(x.a), broadcast(x.b), broadcast(x.c)}; }
+[[gnu::always_inline]] inline Factors broadcast(Roots x) {
+	return {broadcast(x.a), broadcast(x.b), broadcast(x.c)};
+}
 
 template <int kind> constexpr auto angles() {
 	std::array<Roots, kind == 2 ? 1024 : 512> t{};
@@ -154,7 +157,8 @@ struct Quad {
 }
 [[gnu::always_inline]] inline Quad inverse(Quad q, Factors t) {
 	Complex u = q.a + q.b, v = q.a - q.b, w = q.c + q.d, z = q.c - q.d;
-	return {u + w, mul_conj({v.r + z.i, v.i - z.r}, t.a), mul_conj(u - w, t.b), mul_conj({v.r - z.i, v.i + z.r}, t.c)};
+	return {u + w, mul_conj({v.r + z.i, v.i - z.r}, t.a), mul_conj(u - w, t.b),
+			mul_conj({v.r - z.i, v.i + z.r}, t.c)};
 }
 #if defined(__AVX512F__) && defined(__AVX512DQ__)
 [[gnu::always_inline]] inline void transpose4(Vec &a, Vec &b, Vec &c, Vec &d) {
@@ -228,18 +232,103 @@ inline void leaf(Buffer x, Buffer y, unsigned j, const Table &p) {
 	put4(x, 8, inverse(transpose(inverse(mult(q, r), b)), a));
 }
 #endif
-template <unsigned n> inline void solve(Buffer x, Buffer y, unsigned j, const Table &p) {
-	Factors a = p.at(j);
+[[gnu::always_inline]] inline Complex accumulate(Complex x, Complex y, Complex z) {
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+	return {_mm512_fnmadd_pd(x.i, y.i, _mm512_fmadd_pd(x.r, y.r, z.r)),
+			_mm512_fmadd_pd(x.i, y.r, _mm512_fmadd_pd(x.r, y.i, z.i))};
+#else
+	return {_mm256_fnmadd_pd(x.i, y.i, _mm256_fmadd_pd(x.r, y.r, z.r)),
+			_mm256_fmadd_pd(x.i, y.r, _mm256_fmadd_pd(x.r, y.i, z.i))};
+#endif
+}
+[[gnu::always_inline]] inline Complex dot4(Quad x, Complex a, Complex b, Complex c, Complex d) {
+	return accumulate(x.d, d, accumulate(x.c, c, accumulate(x.b, b, multiply(x.a, a))));
+}
+[[gnu::always_inline]] inline Quad cyclic4(Quad x, Quad y, Complex w) {
+	const auto b = multiply(y.b, w), c = multiply(y.c, w), d = multiply(y.d, w);
+	return {dot4(x, y.a, d, c, b), dot4(x, y.b, y.a, d, c), dot4(x, y.c, y.b, y.a, d),
+			dot4(x, y.d, y.c, y.b, y.a)};
+}
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+template <int c> inline Quad pair_rows(Quad a, Quad b) {
+	return {join<c>(a.a, b.a), join<c>(a.b, b.b), join<c>(a.c, b.c), join<c>(a.d, b.d)};
+}
+#endif
+template <bool inv> [[gnu::always_inline]] inline void rows(Buffer x, Factors r) {
+#pragma GCC unroll 1
+	for (unsigned i = 0; i < 32; i += 2 * lanes) {
+		const auto a = x + i;
+		auto u = get4(a, 32);
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+		auto v = get4(a + 128, 32);
+		if constexpr (inv) {
+			u = inverse(transpose(u), r);
+			v = inverse(transpose(v), r);
+			put4(a, 32, pair_rows<0x44>(u, v));
+			put4(a + 128, 32, pair_rows<0xee>(u, v));
+		} else {
+			put4(a, 32, transpose(forward(pair_rows<0x44>(u, v), r)));
+			put4(a + 128, 32, transpose(forward(pair_rows<0xee>(u, v), r)));
+		}
+#else
+		if constexpr (inv) put4(a, 32, inverse(transpose(u), r));
+		else
+			put4(a, 32, transpose(forward(u, r)));
+#endif
+	}
+}
+constexpr unsigned column(unsigned k) {
+	if constexpr (lanes == 4) return 8 * k;
+	return 128 * (k % 2) + 16 * (k / 2);
+}
+template <bool inv> [[gnu::always_inline]] inline void columns(Buffer x, Factors t) {
+#pragma GCC unroll 1
+	for (unsigned i = 0; i < 128; i += 32) {
+		auto a = x + i;
+		Quad q = {get(a), get(a + column(1)), get(a + column(2)), get(a + column(3))};
+		if constexpr (inv) q = inverse(q, t);
+		else
+			q = forward(q, t);
+		put(a, q.a);
+		put(a + column(1), q.b);
+		put(a + column(2), q.c);
+		put(a + column(3), q.d);
+	}
+}
+[[gnu::noinline]] inline void packed_product(Buffer x, Buffer y, unsigned j, const Table &p) {
+	Factors r = p.at(j);
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+	r = blend(r, p.at(j + 1));
+#endif
+	rows<false>(x, r);
+	rows<false>(y, r);
+	Factors t = p.group(4 * j);
+	columns<false>(x, t);
+	columns<false>(y, t);
+	const Complex w[4] = {t.a, {-t.a.r, -t.a.i}, {-t.a.i, t.a.r}, {t.a.i, -t.a.r}};
+#pragma GCC unroll 1
+	for (unsigned i = 0; i < 4; i++) {
+		unsigned k = column(i);
+		put4(x + k, 32, cyclic4(get4(x + k, 32), get4(y + k, 32), w[i]));
+	}
+	columns<true>(x, t);
+	rows<true>(x, r);
+}
+template <unsigned n, bool packed = false> inline void solve(Buffer x, Buffer y, unsigned j, const Table &p) {
+	constexpr unsigned stop = packed ? 256 : 64;
+	const Factors a = p.at(j);
 	forward_stage(x, n, a);
 	forward_stage(y, n, a);
-	for (unsigned i = 0; i < 4; i += n == 64 ? lanes / 4 : 1) {
+	for (unsigned i = 0; i < 4; i += n == stop ? lanes / 4 : 1) {
 		const unsigned offset = i * (n / 2);
-		if constexpr (n == 64) leaf(x + offset, y + offset, 4 * j + i, p);
-		else solve<n / 4>(x + offset, y + offset, 4 * j + i, p);
+		if constexpr (n > stop) solve<n / 4, packed>(x + offset, y + offset, 4 * j + i, p);
+		else if constexpr (packed)
+			packed_product(x + offset, y + offset, 4 * j + i, p);
+		else
+			leaf(x + offset, y + offset, 4 * j + i, p);
 	}
 	inverse_stage(x, n, a);
 }
-
 inline void top8(const unsigned *a, Buffer x, unsigned n, Factors u, Vec k) {
 	unsigned s = n / 8;
 	for (unsigned j = 0; j < s; j += lanes) {
@@ -251,20 +340,38 @@ inline void top8(const unsigned *a, Buffer x, unsigned n, Factors u, Vec k) {
 	}
 }
 
-#if !defined(__AVX512F__) || !defined(__AVX512DQ__)
-inline void last2(Buffer x, Buffer out, unsigned n) {
-	Vec s = broadcast(1. / n), t = broadcast(0.7071067811865475244 / n);
-	for (unsigned j = 0; j < n / 2; j += 4) {
-		Complex a = get(x + j * 2), b = get(x + n + j * 2), u = a + b, v = a - b;
-		(out + j).store(u.r * s);
-		(out + n + j).store(u.i * s);
-		(out + n / 2 + j).store((v.r + v.i) * t);
-		(out + n + n / 2 + j).store((v.i - v.r) * t);
-	}
+inline const Table &table() {
+	static const Table instance;
+	return instance;
 }
+template <bool product> [[gnu::noinline]] void transform_block(Buffer x, Buffer y, unsigned n) {
+	const Table &p = table();
+	for (unsigned len = n; len > 16; len /= 4)
+		for (unsigned i = 0; i < n; i += len) forward_stage(x + 2 * i, len, p.at((n + i) / len));
+	for (unsigned i = 0; i < n; i += 4 * lanes) {
+		unsigned j = (n + i) / 16;
+		Buffer a = x + 2 * i;
+		Factors t = p.at(j), u = p.group(j * 4);
+		Quad l = get4(a, 2 * lanes);
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+		t = blend(t, p.at(j + 1));
+		l = split(l);
 #endif
+		l = forward(transpose(forward(l, t)), u);
+		if constexpr (product) {
+			l = inverse(transpose(inverse(mult(l, get4(y + 2 * i, 2 * lanes)), u)), t);
+#if defined(__AVX512F__) && defined(__AVX512DQ__)
+			l = merge(l);
+#endif
+		}
+		put4(a, 2 * lanes, l);
+	}
+	if constexpr (product)
+		for (unsigned len = 64; len <= n; len *= 4)
+			for (unsigned i = 0; i < n; i += len) inverse_stage(x + 2 * i, len, p.at((n + i) / len));
+}
 inline void approximate(const unsigned *a, const unsigned *b, Buffer out, Buffer work, unsigned n) {
-	static const Table p;
+	const Table &p = table();
 	for (unsigned i = 0; i < 2; ++i) {
 		Buffer x = work + n * i, y = out + 64;
 		Factors r = p.at(2 + i);
@@ -273,15 +380,14 @@ inline void approximate(const unsigned *a, const unsigned *b, Buffer out, Buffer
 		top8(b, y, n, r, k);
 		for (unsigned t = 0; t < 4; ++t) {
 			const unsigned offset = t * (n / 4), j = 8 + 4 * i + t;
-			if (n == (1u << 19)) solve<65536>(x + offset, y + offset, j, p);
-			else if (n == (1u << 17)) solve<16384>(x + offset, y + offset, j, p);
-			else solve<4096>(x + offset, y + offset, j, p);
+			if (n == (1u << 19)) solve<65536, true>(x + offset, y + offset, j, p);
+			else if (n == (1u << 17))
+				solve<16384, true>(x + offset, y + offset, j, p);
+			else
+				solve<4096, true>(x + offset, y + offset, j, p);
 		}
 		inverse_stage(x, n / 2, r);
 	}
-#if !defined(__AVX512F__) || !defined(__AVX512DQ__)
-	last2(work, out, n);
-#endif
 }
 }
 #pragma GCC pop_options

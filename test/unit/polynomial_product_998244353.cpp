@@ -28,5 +28,39 @@ int main() {
 		}
 		assert(product.finish(scale) == expected);
 	}
+	auto check = [&](int d, int count, int extra) {
+		Product product(count + extra);
+		unsigned scale = mint::mod() - 1;
+		std::vector<mint> expected{mint::raw(scale)};
+		for (int k = 0; k < count + extra; ++k) {
+			int m = k < count ? d : 31 % d;
+			unsigned f[Product::leaf_size];
+			for (int j = 0; j <= m; ++j) {
+				unsigned values[] = {0, 1, mint::mod() - 1, mint::mod() / 2, mint::mod() / 2 + 1};
+				f[j] = k % 4 ? values[rng() % 5] : rng() % mint::mod();
+			}
+			f[m] = mint::mod() - 1;
+			product.append(f, m);
+			std::vector<mint> next(expected.size() + m);
+			for (unsigned i = 0; i < expected.size(); ++i)
+				for (int j = 0; j <= m; ++j) next[i + j] += expected[i] * mint::raw(f[j]);
+			expected.swap(next);
+		}
+		assert(product.finish(scale) == expected);
+	};
+	for (int n : {15, 16, 17, 247, 248, 249, 511, 512, 513}) check(1, n, 0);
+	for (int d : {2, 3, 4, 5, 6, 8, 15, 16}) check(d, 8 * (31 / d), 8);
+	for (int n : {4095, 4096, 4097}) {
+		Product product(n);
+		mint coefficient = 1;
+		for (int i = 0; i < n; ++i) {
+			unsigned f[] = {0, 1 + unsigned(rng() % (mint::mod() - 1))};
+			product.append(f, 1);
+			coefficient *= mint::raw(f[1]);
+		}
+		std::vector<mint> expected(n + 1);
+		expected[n] = coefficient;
+		assert(product.finish() == expected);
+	}
 #endif
 }

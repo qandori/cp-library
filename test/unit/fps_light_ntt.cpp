@@ -121,8 +121,9 @@ void transform_paths() {
 
 void products() {
 	std::mt19937_64 rng(147629);
-	for (int n : {33, 34, 65, 129, 257, 513, 1025}) {
-		for (int m : {33, 65, n}) {
+	for (int n : {33, 34, 65, 129, 161, 257, 513, 1025, 32768, 32801}) {
+		for (int m : {1, 16, 32, 33, 65, 96, 97, n}) {
+			if (m == n && n > 1025) continue;
 			std::vector<mint> a(n), b(m);
 			std::vector<unsigned> expected(n + m - 1);
 			for (auto &x : a) x = mint::word(unsigned(rng() % (2 * p)));
@@ -130,6 +131,11 @@ void products() {
 			for (int i = 0; i < n; ++i)
 				for (int j = 0; j < m; ++j) expected[i + j] = (expected[i + j] + U(a[i].val()) * b[j].val()) % p;
 			assert(canonical(fps_light_detail::multiply(a, b)) == expected);
+			assert(canonical(fps_light_detail::multiply(b, a)) == expected);
+			if (n == m) {
+				auto copy = a;
+				assert(fps_light_detail::multiply(a, a) == fps_light_detail::multiply(a, copy));
+			}
 		}
 	}
 }

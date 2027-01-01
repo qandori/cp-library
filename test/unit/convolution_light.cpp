@@ -56,7 +56,28 @@ void unaligned_ranked_rows() {
 #endif
 }
 
+void portable_products() {
+	using V = std::vector<std::uint32_t>;
+	for (unsigned mod : {97u, 1000000007u, 4294967295u}) {
+		for (unsigned value : {0u, 1u, 3382u, 3383u, 1000000u, 1000000000u}) {
+			V a(66, value), b(531, value + 1);
+			auto check = [mod](const V &x, const V &y) {
+				V expected(x.size() + y.size() - 1);
+				for (std::size_t i = 0; i < x.size(); ++i)
+					for (std::size_t j = 0; j < y.size(); ++j)
+						expected[i + j] = (expected[i + j] + std::uint64_t(x[i]) * y[j]) % mod;
+				auto result = convolution_mod<std::uint32_t, convolution_mod_detail::PortableBackend>(x, y, mod);
+				assert(result == expected);
+			};
+			check(a, a);
+			check(b, a);
+			check(a, b);
+		}
+	}
+}
+
 int main() {
+	portable_products();
 	unaligned_ranked_rows();
 	std::mt19937 rng(290931);
 	for (int n : {0, 1, 2, 31, 32, 33, 65, 129, 257}) {

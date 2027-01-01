@@ -4097,17 +4097,18 @@ void scalar_stage(mint *a, size_t n, size_t h, const mint *roots) {
 }
 
 #if CP_GNU_X86
-__attribute__((target("avx2")))
-inline __m256i load8(const mint *p) {
-	return _mm256_loadu_si256(reinterpret_cast<const __m256i *>(p));
+using Vec = __m256i;
+[[gnu::target("avx2")]]
+inline Vec load8(const mint *p) {
+	return _mm256_loadu_si256(reinterpret_cast<const Vec *>(p));
 }
-__attribute__((target("avx2")))
-inline void store8(mint *p, __m256i x) {
-	_mm256_storeu_si256(reinterpret_cast<__m256i *>(p), x);
+[[gnu::target("avx2")]]
+inline void store8(mint *p, Vec x) {
+	_mm256_storeu_si256(reinterpret_cast<Vec *>(p), x);
 }
 
-__attribute__((target("avx2")))
-inline __m256i product(__m256i x, __m256i y) {
+[[gnu::target("avx2")]]
+inline Vec product(Vec x, Vec y) {
 	const auto p = _mm256_set1_epi32(mint::mod());
 	auto even = _mm256_mul_epu32(x, y);
 	auto odd = _mm256_mul_epu32(_mm256_srli_epi64(x, 32), _mm256_srli_epi64(y, 32));
@@ -4117,111 +4118,92 @@ inline __m256i product(__m256i x, __m256i y) {
 	return _mm256_blend_epi32(even, odd, 0xaa);
 }
 
-__attribute__((target("avx2")))
-inline __m256i fixed_product(__m256i x, __m256i w, __m256i q) {
+[[gnu::target("avx2")]]
+inline Vec fixed_product(Vec x, Vec w, Vec q) {
 	auto even = _mm256_mul_epu32(x, q);
 	auto odd = _mm256_mul_epu32(_mm256_srli_epi64(x, 32), _mm256_srli_epi64(q, 32));
 	q = _mm256_blend_epi32(_mm256_srli_epi64(even, 32), odd, 0xaa);
 	return _mm256_sub_epi32(_mm256_mullo_epi32(x, w), _mm256_mullo_epi32(q, _mm256_set1_epi32(mint::mod())));
 }
 
-__attribute__((target("avx2")))
+[[gnu::target("avx2")]]
 inline void pointwise_avx2(mint *a, const mint *b, size_t n) {
 	size_t i = 0;
 	for (; i + 8 <= n; i += 8) {
-		auto x = load8(a + i);
-		auto y = load8(b + i);
-		store8(a + i, product(x, y));
+		store8(a + i, product(load8(a + i), load8(b + i)));
 	}
 	for (; i < n; ++i) a[i] *= b[i];
 }
 
-__attribute__((target("avx2")))
-inline void scale_avx2(mint *a, size_t n, mint factor) {
-	size_t i = 0;
-	unsigned value = factor.val();
-	const auto f = _mm256_set1_epi32(value);
-	const auto q = _mm256_set1_epi32((static_cast<unsigned long long>(value) << 32) / mint::mod());
-	for (; i + 8 <= n; i += 8) {
-		auto x = load8(a + i);
-		store8(a + i, fixed_product(x, f, q));
-	}
-	for (; i < n; ++i) a[i] *= factor;
-}
-
-__attribute__((target("avx2")))
-inline __m256i sum_vec(__m256i x, __m256i y) {
+[[gnu::target("avx2")]]
+inline Vec sum_vec(Vec x, Vec y) {
 	auto z = _mm256_add_epi32(x, y);
 	return _mm256_min_epu32(z, _mm256_sub_epi32(z, _mm256_set1_epi32(2 * mint::mod())));
 }
 
-__attribute__((target("avx2")))
-inline __m256i diff_vec(__m256i x, __m256i y) {
+[[gnu::target("avx2")]]
+inline Vec diff_vec(Vec x, Vec y) {
 	auto z = _mm256_sub_epi32(x, y);
 	return _mm256_min_epu32(z, _mm256_add_epi32(z, _mm256_set1_epi32(2 * mint::mod())));
 }
 
 template<int Half, bool Inverse>
 __attribute__((target("avx2"), always_inline))
-inline __m256i leaf_stage(__m256i x, const unsigned *w, const unsigned *q) {
+inline Vec leaf_stage(Vec x, Vec w, Vec q) {
 	constexpr int mask = Half == 4 ? 0xf0 : Half == 2 ? 0xcc : 0xaa;
-	__m256i factor{}, quotient{};
-	if constexpr (Half == 4) {
-		factor = _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(w + 4)));
-		quotient = _mm256_broadcastsi128_si256(_mm_loadu_si128(reinterpret_cast<const __m128i *>(q + 4)));
-	}
 	if constexpr (Half == 2) {
-		factor = _mm256_broadcastq_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(w + 2)));
-		quotient = _mm256_broadcastq_epi64(_mm_loadl_epi64(reinterpret_cast<const __m128i *>(q + 2)));
+		w = _mm256_permute2x128_si256(w, w, 0);
+		q = _mm256_permute2x128_si256(q, q, 0);
 	}
-	if constexpr (Inverse && Half > 1) x = _mm256_blend_epi32(x, fixed_product(x, factor, quotient), mask);
-	__m256i y;
+	if constexpr (Inverse && Half > 1) x = _mm256_blend_epi32(x, fixed_product(x, w, q), mask);
+	Vec y;
 	if constexpr (Half == 4) y = _mm256_permute2x128_si256(x, x, 1);
 	if constexpr (Half == 2) y = _mm256_shuffle_epi32(x, 0x4e);
 	if constexpr (Half == 1) y = _mm256_shuffle_epi32(x, 0xb1);
 	auto high = diff_vec(y, x);
-	if constexpr (!Inverse && Half > 1) high = fixed_product(high, factor, quotient);
+	if constexpr (!Inverse && Half > 1) high = fixed_product(high, w, q);
 	return _mm256_blend_epi32(sum_vec(x, y), high, mask);
 }
 
 template<bool Inverse>
-__attribute__((target("avx2")))
+[[gnu::target("avx2")]]
 void leaf8(mint *a, size_t n, const mint *roots) {
 	alignas(32) unsigned values[8], quotients[8];
 	for (int i = 0; i < 8; ++i) {
 		values[i] = roots[i].val();
-		quotients[i] = (static_cast<unsigned long long>(values[i]) << 32) / mint::mod();
+		quotients[i] = (1ULL * values[i] << 32) / mint::mod();
 	}
+	auto w = _mm256_load_si256(reinterpret_cast<const Vec *>(values));
+	auto q = _mm256_load_si256(reinterpret_cast<const Vec *>(quotients));
 	for (size_t i = 0; i < n; i += 8) {
 		auto x = load8(a + i);
-		x = leaf_stage<Inverse ? 1 : 4, Inverse>(x, values, quotients);
-		x = leaf_stage<2, Inverse>(x, values, quotients);
-		x = leaf_stage<Inverse ? 4 : 1, Inverse>(x, values, quotients);
+		x = leaf_stage<Inverse ? 1 : 4, Inverse>(x, w, q);
+		x = leaf_stage<2, Inverse>(x, w, q);
+		x = leaf_stage<Inverse ? 4 : 1, Inverse>(x, w, q);
 		store8(a + i, x);
 	}
 }
 
-__attribute__((target("avx2")))
-inline void expand_roots(mint *out, const mint *previous, size_t n, mint step) {
-	for (size_t i = 0; i < n; ++i) {
-		out[2 * i].v = previous[i].v;
-		out[2 * i + 1].v = mint::reduce(static_cast<unsigned long long>(previous[i].v) * step.v);
+template<bool Add = false>
+[[gnu::target("avx2")]]
+inline void scale_avx2(mint *a, size_t n, mint factor, const mint *src = nullptr) {
+	if constexpr (!Add) src = a;
+	unsigned v = factor.val();
+	auto f = _mm256_set1_epi32(v), q = _mm256_set1_epi32((1ULL * v << 32) / mint::mod());
+	size_t i = 0;
+	for (; i + 8 <= n; i += 8) {
+		auto x = fixed_product(load8(src + i), f, q);
+		if constexpr (Add) x = sum_vec(load8(a + i), x);
+		store8(a + i, x);
+	}
+	for (; i < n; ++i) {
+		if constexpr (Add) a[i] += src[i] * factor;
+		else a[i] *= factor;
 	}
 }
 
-__attribute__((target("avx2")))
-inline void add_scaled(mint *out, const mint *a, size_t n, mint factor) {
-	unsigned value = factor.val();
-	const auto f = _mm256_set1_epi32(value);
-	const auto q = _mm256_set1_epi32((static_cast<unsigned long long>(value) << 32) / mint::mod());
-	size_t i = 0;
-	for (; i + 8 <= n; i += 8)
-		store8(out + i, sum_vec(load8(out + i), fixed_product(load8(a + i), f, q)));
-	for (; i < n; ++i) out[i] += factor * a[i];
-}
-
 template<bool Inverse>
-__attribute__((target("avx2")))
+[[gnu::target("avx2")]]
 void vector_stage(mint *a, size_t n, size_t h, const mint *roots) {
 	for (size_t start = 0; start < n; start += h * 2)
 		for (size_t j = 0; j < h; j += 8) {
@@ -4245,10 +4227,6 @@ struct Roots {
 		forward.resize(n), inverse.resize(n);
 		for (size_t h = begin; h < n; h *= 2) {
 			mint step = mint(3).pow((mint::mod() - 1) / (h * 2));
-#if CP_GNU_X86
-			if (simd_available() && h >= 16) expand_roots(forward.data() + h, forward.data() + h / 2, h / 2, step);
-			else
-#endif
 			for (size_t j = 0; j < h / 2; ++j) {
 				forward[h + 2 * j] = forward[h / 2 + j];
 				forward[h + 2 * j + 1] = forward[h / 2 + j] * step;
@@ -4274,65 +4252,58 @@ inline void scale(Series &a, mint factor, [[maybe_unused]] bool vectorized = sim
 	for (auto &x : a) x *= factor;
 }
 
-template<bool Inverse>
-void stage(mint *a, size_t n, size_t h, const mint *roots, [[maybe_unused]] bool vectorized) {
-#if CP_GNU_X86
-	if (vectorized && h >= 8) return vector_stage<Inverse>(a, n, h, roots);
-#endif
-	scalar_stage<Inverse>(a, n, h, roots);
-}
-
 inline void transform(Series &a, bool inverse = false) {
 	size_t n = a.size();
 	assert(std::has_single_bit(n) && n <= (size_t(1) << 23));
 	static Roots roots;
 	roots.prepare(n);
-	bool vectorized = simd_available();
+	auto *w = (inverse ? roots.inverse : roots.forward).data();
+	auto *x = a.data();
+#if CP_GNU_X86
+	if (simd_available() && n >= 8) {
+		if (inverse) {
+			leaf8<true>(x, n, w);
+			for (size_t h = 8; h < n; h *= 2) vector_stage<true>(x, n, h, w + h);
+		} else {
+			for (size_t h = n / 2; h >= 8; h /= 2) vector_stage<false>(x, n, h, w + h);
+			leaf8<false>(x, n, w);
+		}
+	} else
+#endif
 	if (inverse) {
-		size_t h = 1;
-#if CP_GNU_X86
-		if (vectorized && n >= 8) leaf8<true>(a.data(), n, roots.inverse.data()), h = 8;
-#endif
-		for (; h < n; h *= 2) stage<true>(a.data(), n, h, roots.inverse.data() + h, vectorized);
-		scale(a, mint::raw(mint::mod() - (mint::mod() - 1) / n), vectorized);
+		for (size_t h = 1; h < n; h *= 2) scalar_stage<true>(x, n, h, w + h);
 	} else {
-		size_t h = n / 2;
-		for (; h >= 8; h /= 2) stage<false>(a.data(), n, h, roots.forward.data() + h, vectorized);
-#if CP_GNU_X86
-		if (vectorized && n >= 8) return leaf8<false>(a.data(), n, roots.forward.data());
-#endif
-		for (; h; h /= 2) stage<false>(a.data(), n, h, roots.forward.data() + h, vectorized);
+		for (size_t h = n / 2; h; h /= 2) scalar_stage<false>(x, n, h, w + h);
 	}
+	if (inverse) scale(a, mint::raw(mint::mod() - (mint::mod() - 1) / n));
 }
 
 inline Series multiply(const Series &a, const Series &b) {
 	if (a.empty() || b.empty()) return {};
-	[[maybe_unused]] constexpr size_t limit = size_t(1) << 23;
-	assert(a.size() <= limit && b.size() <= limit && a.size() + b.size() - 1 <= limit);
 	size_t length = a.size() + b.size() - 1;
-	const auto &small = a.size() <= b.size() ? a : b;
-	const auto &large = a.size() <= b.size() ? b : a;
-	const size_t m = small.size(), l = large.size();
+	assert(length <= (1u << 23));
+	if (a.size() > b.size()) return multiply(b, a);
+	const size_t m = a.size(), l = b.size();
 	if (m <= 32) {
 		Series result(length);
 #if CP_GNU_X86
 		if (l >= 64 && simd_available()) {
-			for (size_t i = 0; i < m; ++i) add_scaled(result.data() + i, large.data(), l, small[i]);
+			for (size_t i = 0; i < m; ++i) scale_avx2<true>(result.data() + i, l, a[i], b.data());
 			return result;
 		}
 #endif
 		for (size_t i = 0; i < m; ++i)
-			for (size_t j = 0; j < l; ++j) result[i + j] += small[i] * large[j];
+			for (size_t j = 0; j < l; ++j) result[i + j] += a[i] * b[j];
 		return result;
 	}
 	if (l >= 32768 && m <= l / 32) {
 		const size_t n = 8 * std::bit_ceil(m), stride = n - m + 1;
 		Series result(length), x(n), y(n);
-		std::copy(small.begin(), small.end(), y.begin());
+		std::copy(a.begin(), a.end(), y.begin());
 		transform(y);
 		for (size_t i = 0; i < l; i += stride) {
 			size_t count = std::min(stride, l - i);
-			std::copy_n(large.data() + i, count, x.data());
+			std::copy_n(b.data() + i, count, x.data());
 			std::fill(x.begin() + count, x.end(), mint{});
 			transform(x);
 			pointwise(x, y);
@@ -4344,7 +4315,7 @@ inline Series multiply(const Series &a, const Series &b) {
 	}
 	size_t n = std::bit_floor(length);
 	if (length - n > 32) n *= 2;
-	auto prepare = [n, length](const Series &input) {
+	auto prepare = [&](const Series &input) {
 		Series x;
 		x.reserve(std::max(length, n));
 		x.insert(x.end(), input.begin(), input.end());
@@ -4358,7 +4329,7 @@ inline Series multiply(const Series &a, const Series &b) {
 	transform(x, true);
 	x.resize(length);
 	for (size_t i = n; i < length; ++i) {
-		for (size_t j = i + 1 - b.size(); j < a.size(); ++j) x[i] += a[j] * b[i - j];
+		for (size_t j = i + 1 - l; j < m; ++j) x[i] += a[j] * b[i - j];
 		x[i - n] -= x[i];
 	}
 	return x;

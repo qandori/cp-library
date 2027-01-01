@@ -2153,7 +2153,9 @@ void pointwise(std::vector<std::uint32_t> &a, const std::vector<std::uint32_t> &
 }
 
 
-#line 13 "components/convolution_mod_core.hpp"
+#line 11 "components/convolution_mod_core.hpp"
+#include <type_traits>
+#line 14 "components/convolution_mod_core.hpp"
 
 namespace convolution_mod_detail {
 using Word = std::uint32_t;
@@ -2369,6 +2371,24 @@ std::vector<std::uint32_t> convolution_mod(const std::vector<T> &a, const std::v
 	auto x = normalize(small, mod), y = &a == &b ? std::vector<Word>{} : normalize(large, mod);
 	const auto &other = &a == &b ? x : y;
 	if (x.size() <= ntt_mod_detail::naive_limit) return naive(x, other, mod);
+	if constexpr (std::is_same_v<Backend, PortableBackend>) {
+		const Word u = *std::max_element(x.begin(), x.end());
+		if (!u) return std::vector<Word>(length);
+		const Word v = &a == &b ? u : *std::max_element(other.begin(), other.end());
+		if (!v) return std::vector<Word>(length);
+		const __uint128_t limit = __uint128_t(x.size()) * u * v;
+		if (limit < std::uint64_t(Q) * R) {
+			auto result = multiply_as<Backend, R, 11>(x, other);
+			if (limit < R) {
+				if (limit >= mod) for (auto &w : result) w %= mod;
+			} else {
+				auto low = multiply_as<Backend, Q, 3>(x, other);
+				for (std::size_t i = 0; i < length; ++i)
+					result[i] = reconstruct_pair<Q, R>(low[i], result[i]) % mod;
+			}
+			return result;
+		}
+	}
 	const __uint128_t bound = __uint128_t(x.size()) * (mod - 1) * (mod - 1);
 	if constexpr (Backend::specialized)
 		if (Backend::fits(bound)) return Backend::convolution(x, other, mod, bound);
@@ -3045,8 +3065,6 @@ struct FullBackend {
 #line 8 "components/small_vector.hpp"
 #include <initializer_list>
 #include <iterator>
-#line 13 "components/small_vector.hpp"
-#include <type_traits>
 #line 15 "components/small_vector.hpp"
 
 template <class T, std::size_t N = 2>

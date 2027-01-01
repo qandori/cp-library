@@ -35,18 +35,9 @@ std::vector<T> multivariate_convolution(const std::vector<T> &a, const std::vect
 			assert(n <= Size(1) << 22);
 			std::vector<int> shape;
 			for (int d : dims) if (d > 1) shape.push_back(d);
-			auto mul = [&](const std::vector<mint> &x, const std::vector<mint> &y) {
-				auto ntt = [](std::vector<mint> &v, bool inv) { fps_light_detail::transform(v, inv); };
-				return multivariate_convolution_detail::Core::multiply(x, y, shape, ntt, fps_light_detail::multiply);
-			};
-			if constexpr (std::is_same_v<T, mint>) return mul(a, b);
-			std::vector<mint> x(n), y(n);
-			for (Size i = 0; i < n; ++i) x[i] = mint::raw(a[i].val()), y[i] = mint::raw(b[i].val());
-			auto prod = mul(x, y);
-			std::vector<T> res;
-			res.reserve(n);
-			for (auto v : prod) res.push_back(T::raw(v.val()));
-			return res;
+			return detail::product<mint>(a, b, [&](const auto &x, const auto &y) {
+				return multivariate_convolution_detail::Core::multiply(x, y, shape, fps_light_detail::transform, fps_light_detail::multiply);
+			});
 		}
 	}
 	std::vector<int> rank(n);
